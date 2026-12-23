@@ -1,0 +1,16 @@
+// manifest.webmanifest
+{
+  "name": "BBMA Cockpit — OA + OCS Engine",
+  "short_name": "BBMA Cockpit",
+  "description": "BBMA Oma Ally & One Candle Scalp MTF analysis simulator, trade journal, and analytics cockpit.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#07090c",
+  "theme_color": "#07090c",
+  "lang": "id",
+  "icons": [
+    { "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2307090c'/%3E%3Cpath d='M10 44l12-15 10 8 15-21 7 10' stroke='%23f5b52e' stroke-width='5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
