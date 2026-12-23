@@ -3,10 +3,7 @@ package com.example.viewmodel
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.data.CockpitDatabase
-import com.example.data.JournalRepository
-import com.example.data.JournalTradeEntity
-import com.example.data.SavedViewEntity
+import com.example.data.LocalJsonStore
 import com.example.engine.AnalyticsCalculator
 import com.example.engine.AnalyticsSummary
 import com.example.engine.Candle
@@ -15,11 +12,12 @@ import com.example.engine.CoreSignals
 import com.example.engine.EngineConfig
 import com.example.engine.FormatUtils
 import com.example.engine.Indicators
-import com.example.engine.MarketSymbol
+import com.example.engine.JournalTrade
 import com.example.engine.MonteCarloResult
 import com.example.engine.Mulberry32
 import com.example.engine.OcsEngine
 import com.example.engine.PanelBuilder
+import com.example.engine.SavedView
 import com.example.engine.SoundEngine
 import com.example.engine.Timeframe
 import kotlinx.coroutines.Dispatchers
@@ -62,13 +60,12 @@ data class UiMessage(
 enum class CockpitTab(val label: String) {
     CHART("Chart"),
     MTF("MTF"),
-    JOURNAL("Journal"),
-    ANALYTICS("Analytics")
+    JOURNAL("Jurnal"),
+    ANALYTICS("Analitik")
 }
 
 class CockpitViewModel(application: Application) : AndroidViewModel(application) {
-    private val db = CockpitDatabase.getInstance(application)
-    private val repo = JournalRepository(db.journalDao())
+    private val store = LocalJsonStore(application)
     val soundEngine = SoundEngine()
 
     private var seed = 1337
@@ -103,19 +100,19 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private val _monteCarlo = MutableStateFlow<MonteCarloResult?>(null)
     val monteCarlo: StateFlow<MonteCarloResult?> = _monteCarlo.asStateFlow()
 
+    private val _allTrades = MutableStateFlow<List<JournalTrade>>(emptyList())
+    val allTrades: StateFlow<List<JournalTrade>> = _allTrades.asStateFlow()
+
+    private val _savedViews = MutableStateFlow<List<SavedView>>(emptyList())
+    val savedViews: StateFlow<List<SavedView>> = _savedViews.asStateFlow()
+
     private val _messages = MutableSharedFlow<UiMessage>(extraBufferCapacity = 8)
     val messages: SharedFlow<UiMessage> = _messages.asSharedFlow()
 
-    private val undoStack = ArrayDeque<List<JournalTradeEntity>>()
+    private val undoStack = ArrayDeque<List<JournalTrade>>()
 
-    val allTrades: StateFlow<List<JournalTradeEntity>> = repo.trades
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val savedViews: StateFlow<List<SavedViewEntity>> = repo.savedViews
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val filteredTrades: StateFlow<List<JournalTradeEntity>> =
-        combine(allTrades, _filter) { trades, f ->
+    val filteredTrades: StateFlow<List<JournalTrade>> =
+        combine(_allTrades, _filter) { trades, f ->
             val q = f.query.trim().lowercase()
             val list = trades.filter { j ->
                 val matchesQ = q.isEmpty() ||
@@ -129,7 +126,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                 matchesQ && matchesSetup && matchesDir && matchesStatus && matchesFollow
             }
             val comparator = when (f.sortKey) {
-                "symbol" -> compareBy<JournalTradeEntity> { it.symbol }
+                "symbol" -> compareBy<JournalTrade> { it.symbol }
                 "tf" -> compareBy { it.tf }
                 "setup" -> compareBy { it.setup }
                 "dir" -> compareBy { it.dir }
@@ -145,7 +142,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             if (f.sortDir >= 0) list.sortedWith(comparator) else list.sortedWith(comparator.reversed())
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val analytics: StateFlow<AnalyticsSummary> = allTrades
+    val analytics: StateFlow<AnalyticsSummary> = _allTrades
         .combine(_config) { trades, _ -> AnalyticsCalculator.compute(trades) }
         .stateIn(
             viewModelScope,
@@ -155,7 +152,15 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         viewModelScope.launch {
-            repo.ensureSeeded(_config.value.symbol)
+            val loadedTrades = withContext(Dispatchers.IO) { store.loadTrades() }
+            val loadedViews = withContext(Dispatchers.IO) { store.loadSavedViews() }
+            val initialTrades = loadedTrades.ifEmpty {
+                val seeded = AnalyticsCalculator.generateSeedTrades(_config.value.symbol)
+                withContext(Dispatchers.IO) { store.saveTrades(seeded) }
+                seeded
+            }
+            _allTrades.value = initialTrades
+            _savedViews.value = loadedViews
             rebuildData(reseedJournal = false)
         }
     }
@@ -252,7 +257,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             soundEngine.playEvent(ev.type)
         }
         if (closedEvents.isNotEmpty()) {
-            for (info in closedEvents) {
+            val appended = closedEvents.map { info ->
                 val tr = info.trade
                 val r = info.rResult
                 val status = when {
@@ -267,28 +272,29 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                     "TP3HIT" -> tr.tp3
                     else -> tr.entry
                 }
-                repo.saveTrade(
-                    JournalTradeEntity(
-                        id = "E${tr.id}",
-                        timeMs = tr.entryTime,
-                        symbol = cfg.symbol.code,
-                        tf = cfg.tf.label,
-                        setup = "OCS",
-                        dir = if (tr.dir == 1) "BUY" else "SELL",
-                        entry = tr.entry,
-                        sl = tr.sl,
-                        exitPrice = exit,
-                        rResult = r,
-                        status = status,
-                        emotion = "Tenang",
-                        followed = true,
-                        notes = "Engine lifecycle: ${tr.status}",
-                        src = "engine",
-                        displayOrder = 0
-                    )
+                JournalTrade(
+                    id = "E${tr.id}",
+                    timeMs = tr.entryTime,
+                    symbol = cfg.symbol.code,
+                    tf = cfg.tf.label,
+                    setup = "OCS",
+                    dir = if (tr.dir == 1) "BUY" else "SELL",
+                    entry = tr.entry,
+                    sl = tr.sl,
+                    exitPrice = exit,
+                    rResult = r,
+                    status = status,
+                    emotion = "Tenang",
+                    followed = true,
+                    notes = "Lifecycle: ${tr.status} (${tr.entryMode.shortLabel})",
+                    src = "engine",
+                    displayOrder = 0
                 )
-                emitMsg("Trade engine masuk journal: $status ${FormatUtils.num(r)}R")
             }
+            updateTradesAndPersist { current -> appended + current }
+            val lastInfo = closedEvents.last()
+            val label = if (lastInfo.rResult > 0) "WIN" else if (lastInfo.rResult < 0) "LOSS" else "OPEN"
+            emitMsg("Trade engine masuk jurnal: $label ${FormatUtils.num(lastInfo.rResult)}R")
         }
     }
 
@@ -330,7 +336,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         val cfg = _config.value
         val curSeed = seed
         val snap = withContext(Dispatchers.Default) {
-            val base = Indicators.generateBaseM1(curSeed, cfg.symbol, 12_000)
+            val base = Indicators.generateBaseM1(curSeed, cfg.symbol, FormatUtils.DEFAULT_BASE_M1_COUNT)
             m1Bars = base
             val chartBars = Indicators.aggregate(m1Bars, cfg.tf)
             val chartCore = Indicators.computeCore(chartBars)
@@ -345,7 +351,10 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         }
         _snapshot.value = snap
         if (reseedJournal) {
-            repo.reseedForSymbol(cfg.symbol)
+            updateTradesAndPersist { current ->
+                val userTrades = current.filter { it.src != "seed" }
+                userTrades + AnalyticsCalculator.generateSeedTrades(cfg.symbol)
+            }
         }
     }
 
@@ -389,7 +398,13 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         chartCore: CoreSignals,
         mtf: Map<Timeframe, CoreSignals>
     ): CockpitSnapshot {
-        val last = m1.lastOrNull() ?: Candle(FormatUtils.START_UTC_MS, cfg.symbol.basePrice, cfg.symbol.basePrice, cfg.symbol.basePrice, cfg.symbol.basePrice)
+        val last = m1.lastOrNull() ?: Candle(
+            FormatUtils.START_UTC_MS,
+            cfg.symbol.basePrice,
+            cfg.symbol.basePrice,
+            cfg.symbol.basePrice,
+            cfg.symbol.basePrice
+        )
         val prev = if (m1.size >= 2) m1[m1.size - 2] else last
         val ch = last.c - prev.c
         val pct = if (prev.c != 0.0) ch / prev.c * 100.0 else 0.0
@@ -412,7 +427,23 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
-    // ---- Journal Operations ----
+    // ---- Journal Operations (SharedPreferences JSON) ----
+    private fun updateTradesAndPersist(transform: (List<JournalTrade>) -> List<JournalTrade>) {
+        val updated = transform(_allTrades.value)
+        _allTrades.value = updated
+        viewModelScope.launch(Dispatchers.IO) {
+            store.saveTrades(updated)
+        }
+    }
+
+    private fun updateViewsAndPersist(transform: (List<SavedView>) -> List<SavedView>) {
+        val updated = transform(_savedViews.value)
+        _savedViews.value = updated
+        viewModelScope.launch(Dispatchers.IO) {
+            store.saveViews(updated)
+        }
+    }
+
     fun updateFilter(transform: (JournalFilterState) -> JournalFilterState) {
         _filter.update(transform)
     }
@@ -425,9 +456,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun toggleSelection(id: String) {
-        _selectedIds.update { set ->
-            if (id in set) set - id else set + id
-        }
+        _selectedIds.update { set -> if (id in set) set - id else set + id }
     }
 
     fun selectAllFiltered() {
@@ -463,7 +492,8 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             val risk = abs(entry - sl)
             r = if (risk > 0.0) ((exit - entry) * if (dir == "BUY") 1.0 else -1.0) / risk else 0.0
         }
-        val entity = JournalTradeEntity(
+        val prev = existingId?.let { id -> _allTrades.value.firstOrNull { it.id == id } }
+        val item = JournalTrade(
             id = existingId ?: "M${System.currentTimeMillis()}",
             timeMs = FormatUtils.parseTime(timeText),
             symbol = symbol,
@@ -478,81 +508,88 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             emotion = emotion,
             followed = followed,
             notes = notes,
-            src = if (existingId == null) "manual" else (allTrades.value.firstOrNull { it.id == existingId }?.src ?: "manual"),
-            displayOrder = if (existingId == null) 0 else (allTrades.value.firstOrNull { it.id == existingId }?.displayOrder ?: 0)
+            src = prev?.src ?: "manual",
+            displayOrder = prev?.displayOrder ?: 0
         )
-        viewModelScope.launch {
-            repo.saveTrade(entity)
-            emitMsg("Trade disimpan")
+        updateTradesAndPersist { current ->
+            if (existingId == null) listOf(item) + current
+            else current.map { if (it.id == existingId) item else it }
         }
+        emitMsg("Trade disimpan")
     }
 
     fun deleteTrades(ids: List<String>) {
         if (ids.isEmpty()) return
-        val removed = allTrades.value.filter { it.id in ids }
+        val idSet = ids.toSet()
+        val removed = _allTrades.value.filter { it.id in idSet }
         if (removed.isEmpty()) return
         undoStack.addLast(removed)
-        _selectedIds.update { it - ids.toSet() }
-        viewModelScope.launch {
-            repo.deleteTrades(ids)
-            emitMsg("${removed.size} trade dihapus", canUndo = true)
-        }
+        _selectedIds.update { it - idSet }
+        updateTradesAndPersist { current -> current.filterNot { it.id in idSet } }
+        emitMsg("${removed.size} trade dihapus", canUndo = true)
     }
 
     fun undoLastDelete() {
         val restored = undoStack.removeLastOrNull() ?: return
-        viewModelScope.launch {
-            repo.saveTrades(restored)
-            emitMsg("Dikembalikan")
+        updateTradesAndPersist { current ->
+            val existingIds = current.map { it.id }.toSet()
+            val toAdd = restored.filterNot { it.id in existingIds }
+            (toAdd + current).sortedWith(compareBy({ it.displayOrder }, { -it.timeMs }))
         }
+        emitMsg("Dikembalikan")
     }
 
     fun markSelectedFollowed() {
-        val ids = _selectedIds.value.toList()
+        val ids = _selectedIds.value
         if (ids.isEmpty()) return
-        viewModelScope.launch {
-            repo.markFollowed(ids)
-            emitMsg("Ditandai ikut aturan")
+        updateTradesAndPersist { current ->
+            current.map { if (it.id in ids) it.copy(followed = true) else it }
+        }
+        emitMsg("Ditandai ikut aturan")
+    }
+
+    fun reorderTrade(fromIndex: Int, toIndex: Int) {
+        val current = filteredTrades.value.toMutableList()
+        if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) return
+        val moved = current.removeAt(fromIndex)
+        current.add(toIndex, moved)
+        val orderMap = current.mapIndexed { idx, t -> t.id to idx }.toMap()
+        _filter.update { it.copy(sortKey = "order", sortDir = 1) }
+        updateTradesAndPersist { all ->
+            all.map { t -> orderMap[t.id]?.let { newOrd -> t.copy(displayOrder = newOrd) } ?: t }
         }
     }
 
     fun moveTrade(id: String, up: Boolean) {
-        val current = filteredTrades.value.toMutableList()
+        val current = filteredTrades.value
         val idx = current.indexOfFirst { it.id == id }
         if (idx < 0) return
         val target = if (up) idx - 1 else idx + 1
         if (target !in current.indices) return
-        val item = current.removeAt(idx)
-        current.add(target, item)
-        val updated = current.mapIndexed { i, t -> t.copy(displayOrder = i) }
-        _filter.update { it.copy(sortKey = "order", sortDir = 1) }
-        viewModelScope.launch {
-            repo.saveTrades(updated)
-            emitMsg("Urutan diubah")
-        }
+        reorderTrade(idx, target)
+        emitMsg("Urutan diubah")
     }
 
     fun saveCurrentView(nameRaw: String) {
-        val name = nameRaw.trim().ifEmpty { "View ${savedViews.value.size + 1}" }
+        val name = nameRaw.trim().ifEmpty { "View ${_savedViews.value.size + 1}" }
         val f = _filter.value
-        viewModelScope.launch {
-            repo.saveView(
-                SavedViewEntity(
-                    name = name,
-                    query = f.query,
-                    setupFilter = f.setup,
-                    dirFilter = f.dir,
-                    statusFilter = f.status,
-                    followFilter = f.followed,
-                    sortKey = f.sortKey,
-                    sortDir = f.sortDir
-                )
-            )
-            emitMsg("View disimpan: $name")
-        }
+        val nextId = (_savedViews.value.maxOfOrNull { it.id } ?: 0) + 1
+        val view = SavedView(
+            id = nextId,
+            name = name,
+            query = f.query,
+            setupFilter = f.setup,
+            dirFilter = f.dir,
+            statusFilter = f.status,
+            followFilter = f.followed,
+            sortKey = f.sortKey,
+            sortDir = f.sortDir
+        )
+        updateViewsAndPersist { current -> listOf(view) + current }
+        emitMsg("View disimpan: $name")
     }
 
-    fun applySavedView(v: SavedViewEntity) {
+    fun applySavedView(v: SavedView) {
         _filter.value = JournalFilterState(
             query = v.query,
             setup = v.setupFilter,
@@ -565,26 +602,24 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun deleteSavedView(id: Int) {
-        viewModelScope.launch {
-            repo.deleteView(id)
-        }
+        updateViewsAndPersist { current -> current.filterNot { it.id == id } }
     }
 
     fun runMonteCarlo() {
         soundEngine.playMonteCarlo()
         viewModelScope.launch {
             val result = withContext(Dispatchers.Default) {
-                AnalyticsCalculator.runMonteCarlo(allTrades.value)
+                AnalyticsCalculator.runMonteCarlo(_allTrades.value)
             }
             _monteCarlo.value = result
             if (result == null) {
-                val n = AnalyticsCalculator.closedTrades(allTrades.value).size
+                val n = AnalyticsCalculator.closedTrades(_allTrades.value).size
                 emitMsg("Butuh ≥20 trade closed (sekarang $n).")
             }
         }
     }
 
-    fun buildCsvContent(): String = repo.buildCsv(allTrades.value)
+    fun buildCsvContent(): String = AnalyticsCalculator.buildCsv(_allTrades.value)
 
     fun notifyMessage(text: String) {
         emitMsg(text)

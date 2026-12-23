@@ -28,55 +28,112 @@ class OcsEngine {
         pending = null
     }
 
+    fun computeFib(dir: Int, breakBodyEdge: Double, setupWick: Double): FibLevels {
+        val f0 = breakBodyEdge
+        val f100 = setupWick
+        return FibLevels(
+            fib0 = f0,
+            fib382 = f0 + (f100 - f0) * 0.382,
+            fib50 = f0 + (f100 - f0) * 0.500,
+            fib618 = f0 + (f100 - f0) * 0.618,
+            fib100 = f100
+        )
+    }
+
+    private fun finalizeTrade(
+        pend: PendingOrder,
+        entryPrice: Double,
+        entryBar: Int,
+        entryTime: Long,
+        config: EngineConfig
+    ) {
+        val risk = abs(entryPrice - pend.sl)
+        val tp1 = entryPrice + pend.dir * risk * max(config.tp1, config.minRR)
+        val tp2 = entryPrice + pend.dir * risk * config.tp2
+        val tp3 = entryPrice + pend.dir * risk * config.tp3
+        val rrBest = if (risk > 0.0) abs(tp3 - entryPrice) / risk else 0.0
+        val ok = rrBest >= config.minRR
+        val tr = OcsTrade(
+            id = seq++,
+            dir = pend.dir,
+            entryBar = entryBar,
+            entryTime = entryTime,
+            entry = entryPrice,
+            sl = pend.sl,
+            tp1 = tp1,
+            tp2 = tp2,
+            tp3 = tp3,
+            rrBest = rrBest,
+            ok = ok,
+            fib = pend.fib,
+            entryMode = pend.entryMode,
+            status = if (ok) "ACTIVE" else "RR<MIN",
+            setupSrc = pend.src,
+            expireBar = entryBar + 80,
+            closed = !ok,
+            journaled = !ok
+        )
+        trades.add(tr)
+        life.add(0, tr)
+        if (life.size > 12) life.removeAt(life.lastIndex)
+        // Rejected RR trades NEVER emit sound/alert events
+        if (ok) {
+            events.add(EngineEvent(entryBar, EngineEventType.OCS, pend.dir))
+        } else {
+            events.add(EngineEvent(entryBar, EngineEventType.REJECTED, pend.dir))
+        }
+    }
+
     fun step(s: CoreSignals, i: Int, config: EngineConfig, recordJournalEvents: Boolean) {
         if (i < 1 || i >= s.size) return
 
-        // Finalize pending entry at this bar open
+        // 1. Check pending order fill (strictly on bars >= entryBarMin, i.e., AFTER break bar)
         val pend = pending
-        if (pend != null && pend.entryBar == i) {
-            val entry = s.o[i]
-            val risk = abs(entry - pend.sl)
-            val tp1 = entry + pend.dir * risk * max(config.tp1, config.minRR)
-            val tp2 = entry + pend.dir * risk * config.tp2
-            val tp3 = entry + pend.dir * risk * config.tp3
-            val rr = if (risk > 0.0) abs(tp3 - entry) / risk else 0.0
-            val tr = OcsTrade(
-                id = seq++,
-                dir = pend.dir,
-                entryBar = i,
-                entryTime = s.t[i],
-                entry = entry,
-                sl = pend.sl,
-                tp1 = tp1,
-                tp2 = tp2,
-                tp3 = tp3,
-                rr = rr,
-                ok = rr >= config.minRR,
-                setupSrc = pend.src,
-                expireBar = i + 80
-            )
-            trades.add(tr)
-            life.add(0, tr)
-            if (life.size > 12) life.removeAt(life.lastIndex)
-            events.add(EngineEvent(i, if (tr.ok) EngineEventType.OCS else EngineEventType.REJECTED, pend.dir))
-            pending = null
+        if (pend != null && i >= pend.entryBarMin) {
+            val ratio = pend.entryMode.fibRatio
+            if (ratio == null) {
+                // Break Close: fill at next bar open
+                finalizeTrade(pend, s.o[i], i, s.t[i], config)
+                pending = null
+            } else {
+                // Fib Retest: limit order waits for price to trade into fib level before SL or expiry
+                val limitPrice = pend.fib.at(ratio)
+                val slBreached = if (pend.dir == 1) s.l[i] <= pend.sl else s.h[i] >= pend.sl
+                val touched = if (pend.dir == 1) s.l[i] <= limitPrice else s.h[i] >= limitPrice
+                when {
+                    i > pend.expireBar || (slBreached && !touched) -> {
+                        pending = null
+                    }
+                    touched -> {
+                        finalizeTrade(pend, limitPrice, i, s.t[i], config)
+                        pending = null
+                    }
+                }
+            }
         }
 
-        // Check touches for active trades (conservative SL priority)
+        // 2. Lifecycle touches: STRICTLY on bars AFTER entryBar (i > tr.entryBar)
+        // A wick on or before the entry bar NEVER counts.
         for (tr in trades) {
-            if (tr.status != "ACTIVE" || i <= tr.entryBar) continue
+            if (!tr.ok || tr.status != "ACTIVE" || i <= tr.entryBar) continue
 
             fun checkHit(lvl: Double, name: String) {
                 if (tr.status != "ACTIVE") return
-                val touched = if (tr.dir == 1) s.h[i] >= lvl else s.l[i] <= lvl
+                val isSl = name == "SL"
+                val touched = if (tr.dir == 1) {
+                    if (isSl) s.l[i] <= lvl else s.h[i] >= lvl
+                } else {
+                    if (isSl) s.h[i] >= lvl else s.l[i] <= lvl
+                }
                 if (touched) {
-                    tr.hits.add(TradeHit(name, s.t[i]))
+                    tr.hits.add(TradeHit(name, s.t[i], i))
                     tr.status = "${name}HIT"
-                    events.add(EngineEvent(i, if (name == "SL") EngineEventType.SL else EngineEventType.TP, tr.dir))
-                    if (name == "SL" || name == "TP3") tr.closed = true
+                    events.add(EngineEvent(i, if (isSl) EngineEventType.SL else EngineEventType.TP, tr.dir))
+                    tr.closed = true
                 }
             }
 
+            // Conservative SL priority when both occur in same bar
             checkHit(tr.sl, "SL")
             if (tr.status == "ACTIVE") checkHit(tr.tp1, "TP1")
             if (tr.status == "ACTIVE") checkHit(tr.tp2, "TP2")
@@ -100,9 +157,18 @@ class OcsEngine {
             }
         }
 
-        // Kill setups on opposite close or timeout
+        // 3. Kill setups on VOID-EXTREME, opposite close, or timeout
         for (st in setups) {
             if (st.used || st.dead) continue
+            val isVoidedExt = st.src == "EXT" && (
+                (st.dir == 1 && s.voidB[i]) || (st.dir == -1 && s.voidS[i])
+            )
+            if (isVoidedExt) {
+                st.dead = true
+                st.voided = true
+                events.add(EngineEvent(i, EngineEventType.VOID, st.dir))
+                continue
+            }
             if ((st.dir == 1 && s.c[i] < st.lo) || (st.dir == -1 && s.c[i] > st.hi)) {
                 st.dead = true
             }
@@ -111,13 +177,16 @@ class OcsEngine {
             }
         }
 
-        // Breakout detection
+        // 4. Breakout detection on closed bar i
         val atrI = s.atr[i]
         var brk: OcsSetup? = null
         for (st in setups) {
             if (st.used || st.dead || brk != null) continue
             if (st.bar >= i - 1) continue
-            val lvl = if (st.dir == 1) st.hi else st.lo
+            val lvl = when (config.breakTrigger) {
+                BreakTrigger.WICK -> if (st.dir == 1) st.hi else st.lo
+                BreakTrigger.BODY -> if (st.dir == 1) st.bodyHi else st.bodyLo
+            }
             val beyond = if (st.dir == 1) s.c[i] > lvl else s.c[i] < lvl
             val dirC = if (st.dir == 1) s.c[i] > s.o[i] else s.c[i] < s.o[i]
             val rng = s.h[i] - s.l[i]
@@ -132,20 +201,33 @@ class OcsEngine {
 
         if (brk != null && atrI.isFinite()) {
             brk.used = true
+            val breakBodyEdge = if (brk.dir == 1) max(s.o[i], s.c[i]) else min(s.o[i], s.c[i])
+            val setupWick = if (brk.dir == 1) brk.lo else brk.hi
+            val fib = computeFib(brk.dir, breakBodyEdge, setupWick)
             val sl = if (brk.dir == 1) {
-                brk.lo - config.slBufferAtr * atrI
+                setupWick - config.slBufferAtr * atrI
             } else {
-                brk.hi + config.slBufferAtr * atrI
+                setupWick + config.slBufferAtr * atrI
             }
-            pending = PendingOrder(brk.dir, sl, i + 1, brk.src)
+            pending = PendingOrder(
+                dir = brk.dir,
+                sl = sl,
+                breakBar = i,
+                entryBarMin = i + 1,
+                src = brk.src,
+                fib = fib,
+                entryMode = config.entryMode,
+                expireBar = i + 20
+            )
             if (brk.dir == 1) lastBuy = i else lastSell = i
             events.add(EngineEvent(i, EngineEventType.BREAK, brk.dir))
         }
 
-        // Create setups (CHOP filter at creation)
+        // 5. Create new setups ONLY when chart TF == active exec TF AND CHOP <= chopMax
         val chopI = s.chop[i]
         val chopOk = !(chopI.isFinite() && chopI > config.chopMax)
-        if (chopOk && i > 20) {
+        val pairOk = config.isPairAligned()
+        if (pairOk && chopOk && i > 20) {
             fun makeSetup(dir: Int, src: String) {
                 val cdOk = if (dir == 1) (i - lastBuy >= config.cooldownBars) else (i - lastSell >= config.cooldownBars)
                 if (!cdOk) return
@@ -182,12 +264,10 @@ class OcsEngine {
         }
 
         if (setups.size > 40) {
-            val trim = setups.size - 40
-            repeat(trim) { setups.removeAt(0) }
+            repeat(setups.size - 40) { setups.removeAt(0) }
         }
         if (trades.size > 60) {
-            val trim = trades.size - 60
-            repeat(trim) { trades.removeAt(0) }
+            repeat(trades.size - 60) { trades.removeAt(0) }
         }
     }
 
@@ -205,6 +285,19 @@ class OcsEngine {
 }
 
 object PanelBuilder {
+    /** Single source of truth ensuring Radar AKTIF and OCS main->exec always match. */
+    fun resolvePairing(config: EngineConfig): PairingInfo {
+        val mainTf = config.mainTimeframe()
+        val execTf = config.activeExecTimeframe()
+        return PairingInfo(
+            mainTf = mainTf,
+            execTf = execTf,
+            chartTf = config.tf,
+            aligned = config.tf == execTf,
+            autoPair = config.autoPair
+        )
+    }
+
     fun lastSignal(core: CoreSignals, win: Int, mode: String): LastSignalInfo? {
         val n = core.size
         val lower = max(0, n - win)
@@ -271,10 +364,8 @@ object PanelBuilder {
         engine: OcsEngine,
         config: EngineConfig
     ): OcsPanelState {
-        val mainTf = config.mainTimeframe()
-        val exTf = config.tf
-        val ok = exTf.autoPairMain() == mainTf || config.autoPair
-        val mainCore = mtf[mainTf]
+        val pairing = resolvePairing(config)
+        val mainCore = mtf[pairing.mainTf]
         val mainTrend = if (mainCore != null && mainCore.size > 0) mainCore.trend[mainCore.size - 1] else 0
 
         val i = (chartCore.size - 1).coerceAtLeast(0)
@@ -286,7 +377,10 @@ object PanelBuilder {
         val ss = active.firstOrNull { it.dir == -1 }
         val lastTr = engine.trades.lastOrNull()
 
-        val pairTxt = "${mainTf.label} → ${exTf.label} ${if (ok) "(OK)" else "| buka ${exTf.label}"} ${if (config.autoPair) "[auto]" else ""}"
+        val pairTxt = "${pairing.mainTf.label} → ${pairing.execTf.label} " +
+            if (pairing.aligned) "(OK)${if (pairing.autoPair) " [auto]" else ""}"
+            else "| buka ${pairing.execTf.label}"
+
         val buyTxt = sb?.let { "Close > ${FormatUtils.num(it.hi)} (${i - it.bar}/15)" } ?: "Tidak ada"
         val sellTxt = ss?.let { "Close < ${FormatUtils.num(it.lo)} (${i - it.bar}/15)" } ?: "Tidak ada"
 
@@ -295,22 +389,24 @@ object PanelBuilder {
         } ?: "—"
         val slTp1Text = lastTr?.let { "${FormatUtils.num(it.sl)} / ${FormatUtils.num(it.tp1)}" } ?: "—"
         val rrText = lastTr?.let {
-            if (it.ok) "RR ${FormatUtils.num(it.rr)} ≥ ${FormatUtils.num(config.minRR, 1)} OK" else "RR<min DITAHAN"
+            if (it.ok) "RR ${FormatUtils.num(it.rrBest)} ≥ ${FormatUtils.num(config.minRR, 1)} OK"
+            else "RR ${FormatUtils.num(it.rrBest)} < ${FormatUtils.num(config.minRR, 1)} DITOLAK"
         } ?: "—"
 
         return OcsPanelState(
+            pairing = pairing,
             pairText = pairTxt,
-            pairOk = ok,
             mainTrend = mainTrend,
-            mainTfLabel = mainTf.label,
             chopValue = chopVal,
             isChoppy = isChoppy,
+            entryModeLabel = config.entryMode.label,
             setupBuyText = buyTxt,
             setupBuyActive = sb != null,
             setupSellText = sellTxt,
             setupSellActive = ss != null,
             lastEntryText = lastEntryText,
             lastEntryDir = lastTr?.dir ?: 0,
+            lastEntryRejected = lastTr?.let { !it.ok } ?: false,
             slTp1Text = slTp1Text,
             rrVerdictText = rrText,
             rrOk = lastTr?.ok
@@ -318,6 +414,7 @@ object PanelBuilder {
     }
 
     fun buildRadar(mtf: Map<Timeframe, CoreSignals>, config: EngineConfig): List<RadarRow> {
+        val pairing = resolvePairing(config)
         return Timeframe.pairList.map { (mn, ex) ->
             val core = mtf[mn]
             val tr = if (core != null && core.size > 0) core.trend[core.size - 1] else 0
@@ -326,7 +423,7 @@ object PanelBuilder {
                 execTf = ex,
                 pairLabel = "${mn.label}-${ex.label}",
                 mainTrend = tr,
-                isActive = config.tf == ex
+                isActive = pairing.aligned && mn == pairing.mainTf && ex == pairing.execTf
             )
         }
     }

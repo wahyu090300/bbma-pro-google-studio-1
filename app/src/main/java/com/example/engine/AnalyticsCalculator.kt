@@ -1,16 +1,15 @@
 package com.example.engine
 
-import com.example.data.JournalTradeEntity
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
 
 object AnalyticsCalculator {
-    fun closedTrades(trades: List<JournalTradeEntity>): List<JournalTradeEntity> {
+    fun closedTrades(trades: List<JournalTrade>): List<JournalTrade> {
         return trades.filter { !it.status.equals("OPEN", ignoreCase = true) && it.rResult.isFinite() }
     }
 
-    fun compute(trades: List<JournalTradeEntity>): AnalyticsSummary {
+    fun compute(trades: List<JournalTrade>): AnalyticsSummary {
         val cl = closedTrades(trades)
         val wins = cl.filter { it.rResult > 0.0 }
         val losses = cl.filter { it.rResult <= 0.0 }
@@ -54,11 +53,9 @@ object AnalyticsCalculator {
             BreakdownRow(k, v.size, w.toDouble() / v.size * 100.0, e)
         }.sortedByDescending { it.count }
 
-        val followedGroup = cl.filter { it.followed }
-        val brokenGroup = cl.filter { !it.followed }
         val byDiscipline = listOf(
-            "Ikut" to followedGroup,
-            "Langgar" to brokenGroup
+            "Ikut" to cl.filter { it.followed },
+            "Langgar" to cl.filter { !it.followed }
         ).map { (k, v) ->
             if (v.isEmpty()) BreakdownRow(k, 0, 0.0, 0.0)
             else {
@@ -85,7 +82,7 @@ object AnalyticsCalculator {
         )
     }
 
-    fun runMonteCarlo(trades: List<JournalTradeEntity>, runs: Int = 1000, tradesPerRun: Int = 100): MonteCarloResult? {
+    fun runMonteCarlo(trades: List<JournalTrade>, runs: Int = 1000, tradesPerRun: Int = 100): MonteCarloResult? {
         val cl = closedTrades(trades)
         if (cl.size < 20) return null
         val rs = cl.map { it.rResult }.toDoubleArray()
@@ -115,5 +112,81 @@ object AnalyticsCalculator {
             probDd20Pct = dd20Count.toDouble() / runs * 100.0,
             sampleSize = cl.size
         )
+    }
+
+    fun generateSeedTrades(symbol: MarketSymbol): List<JournalTrade> {
+        val rnd = Mulberry32(99)
+        val setups = listOf("OCS", "SW", "EXT", "RE")
+        val emotions = listOf("Tenang", "FOMO", "Ragu", "Balas Dendam")
+        val tfs = listOf("M1", "M5", "M15", "H1")
+        val list = mutableListOf<JournalTrade>()
+        var t = FormatUtils.START_UTC_MS - 20L * 86_400_000L
+        for (i in 0 until 26) {
+            t += floor(rnd.nextDouble() * 3.0).toLong() * 3_600_000L + 1_800_000L
+            val dir = if (rnd.nextDouble() < 0.5) "BUY" else "SELL"
+            val setup = setups[floor(rnd.nextDouble() * 4.0).toInt().coerceIn(0, 3)]
+            val entry = symbol.basePrice * (1.0 + (rnd.nextDouble() - 0.5) * 0.02)
+            val risk = entry * 0.004 * (0.5 + rnd.nextDouble())
+            val sl = if (dir == "BUY") entry - risk else entry + risk
+            val win = rnd.nextDouble() < 0.46
+            val r = if (win) {
+                1.2 + floor(rnd.nextDouble() * 3.0) * 0.8
+            } else {
+                -(0.6 + rnd.nextDouble() * 0.5)
+            }
+            val exit = if (dir == "BUY") entry + r * risk else entry - r * risk
+            val followed = rnd.nextDouble() < 0.7
+            val tf = tfs[floor(rnd.nextDouble() * 4.0).toInt().coerceIn(0, 3)]
+            val emo = emotions[floor(rnd.nextDouble() * 4.0).toInt().coerceIn(0, 3)]
+            list.add(
+                JournalTrade(
+                    id = "J${1000 + i}",
+                    timeMs = t,
+                    symbol = symbol.code,
+                    tf = tf,
+                    setup = setup,
+                    dir = dir,
+                    entry = entry,
+                    sl = sl,
+                    exitPrice = exit,
+                    rResult = r,
+                    status = if (win) "WIN" else "LOSS",
+                    emotion = emo,
+                    followed = followed,
+                    notes = if (win) "Setup bersih, ikut gate." else "Entry terlalu cepat / abaikan gate.",
+                    src = "seed",
+                    displayOrder = 100 + i
+                )
+            )
+        }
+        return list
+    }
+
+    fun buildCsv(trades: List<JournalTrade>): String {
+        val sb = StringBuilder()
+        sb.append("id,time,symbol,tf,setup,dir,entry,sl,exit,r,status,emotion,followed,notes\n")
+        for (j in trades) {
+            val safeNotes = j.notes.replace("\"", "\"\"")
+            sb.append(
+                listOf(
+                    j.id,
+                    FormatUtils.tsStr(j.timeMs),
+                    j.symbol,
+                    j.tf,
+                    j.setup,
+                    j.dir,
+                    FormatUtils.num(j.entry),
+                    FormatUtils.num(j.sl),
+                    FormatUtils.num(j.exitPrice),
+                    FormatUtils.num(j.rResult),
+                    j.status,
+                    j.emotion,
+                    if (j.followed) "1" else "0",
+                    "\"$safeNotes\""
+                ).joinToString(",")
+            )
+            sb.append("\n")
+        }
+        return sb.toString()
     }
 }

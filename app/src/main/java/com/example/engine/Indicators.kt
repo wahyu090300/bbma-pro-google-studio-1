@@ -29,7 +29,8 @@ object FormatUtils {
     private val fmt2 = DecimalFormat("#,##0.00", enUS)
     private val fmt1 = DecimalFormat("#,##0.0", enUS)
 
-    // 2026-11-17 00:00 UTC (matches Date.UTC(2026, 10, 17, 0, 0) in prototype)
+    const val DEFAULT_BASE_M1_COUNT = 40_000
+
     val START_UTC_MS: Long = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
         set(2026, Calendar.NOVEMBER, 17, 0, 0, 0)
         set(Calendar.MILLISECOND, 0)
@@ -59,7 +60,14 @@ object FormatUtils {
         val match = regex.find(s) ?: return System.currentTimeMillis()
         val (mon, day, hour, min) = match.destructured
         return Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
-            set(2026, (mon.toIntOrNull() ?: 11) - 1, day.toIntOrNull() ?: 17, hour.toIntOrNull() ?: 0, min.toIntOrNull() ?: 0, 0)
+            set(
+                2026,
+                (mon.toIntOrNull() ?: 11) - 1,
+                day.toIntOrNull() ?: 17,
+                hour.toIntOrNull() ?: 0,
+                min.toIntOrNull() ?: 0,
+                0
+            )
             set(Calendar.MILLISECOND, 0)
         }.timeInMillis
     }
@@ -75,6 +83,7 @@ object Indicators {
     fun sma(s: DoubleArray, p: Int): DoubleArray {
         val n = s.size
         val out = DoubleArray(n) { Double.NaN }
+        if (p <= 0) return out
         var sum = 0.0
         for (i in 0 until n) {
             sum += s[i]
@@ -87,7 +96,7 @@ object Indicators {
     fun ema(s: DoubleArray, p: Int): DoubleArray {
         val n = s.size
         val out = DoubleArray(n) { Double.NaN }
-        if (n == 0) return out
+        if (n == 0 || p <= 0) return out
         val k = 2.0 / (p + 1.0)
         var e = s[0]
         out[0] = e
@@ -101,6 +110,7 @@ object Indicators {
     fun lwma(s: DoubleArray, p: Int): DoubleArray {
         val n = s.size
         val out = DoubleArray(n) { Double.NaN }
+        if (p <= 0 || n < p) return out
         val den = p * (p + 1.0) / 2.0
         for (i in (p - 1) until n) {
             var num = 0.0
@@ -136,7 +146,7 @@ object Indicators {
     fun atr(h: DoubleArray, l: DoubleArray, c: DoubleArray, p: Int): DoubleArray {
         val n = c.size
         val out = DoubleArray(n) { Double.NaN }
-        if (n == 0) return out
+        if (n == 0 || p <= 0) return out
         val tr = DoubleArray(n)
         tr[0] = h[0] - l[0]
         for (i in 1 until n) {
@@ -146,7 +156,10 @@ object Indicators {
         for (i in 0 until n) {
             if (i < p) {
                 acc += tr[i]
-                if (i == p - 1) out[i] = acc / p
+                if (i == p - 1) {
+                    acc /= p
+                    out[i] = acc
+                }
             } else {
                 acc = (acc * (p - 1) + tr[i]) / p
                 out[i] = acc
@@ -158,7 +171,7 @@ object Indicators {
     fun chop(h: DoubleArray, l: DoubleArray, c: DoubleArray, p: Int): DoubleArray {
         val n = c.size
         val out = DoubleArray(n) { Double.NaN }
-        if (n == 0) return out
+        if (n <= p || p <= 1) return out
         val tr = DoubleArray(n)
         tr[0] = h[0] - l[0]
         for (i in 1 until n) {
@@ -181,7 +194,12 @@ object Indicators {
         return out
     }
 
-    fun generateBaseM1(seed: Int, symbol: MarketSymbol, count: Int, startMs: Long = FormatUtils.START_UTC_MS): MutableList<Candle> {
+    fun generateBaseM1(
+        seed: Int,
+        symbol: MarketSymbol,
+        count: Int = FormatUtils.DEFAULT_BASE_M1_COUNT,
+        startMs: Long = FormatUtils.START_UTC_MS
+    ): MutableList<Candle> {
         val rnd = Mulberry32(seed)
         val out = ArrayList<Candle>(count)
         var px = symbol.basePrice
@@ -239,6 +257,10 @@ object Indicators {
         return out
     }
 
+    /**
+     * Computes indicators and CLOSED-bar non-repainting BBMA signals.
+     * Signals use only bars <= i (never future bars), and EXT/CSM/CSAK are edge-detected.
+     */
     fun computeCore(bars: List<Candle>): CoreSignals {
         val n = bars.size
         val o = DoubleArray(n)
@@ -340,6 +362,7 @@ object Indicators {
             val csakBr = csakD == 1
             val csakBu = csakD == -1
 
+            // Edge-detect first bar of each run
             extS[i] = extBr && !pExtS
             extB[i] = extBu && !pExtB
             csmB[i] = csmBr && !pCsmB
@@ -347,7 +370,7 @@ object Indicators {
             csakB[i] = csakBr && !pCsakB
             csakS[i] = csakBu && !pCsakS
 
-            // Void extreme
+            // VOID-EXTREME: same-direction BB close break cancels armed EXT/MHV
             if (armS >= 0 && csmBr) {
                 voidS[i] = true
                 armS = -1
@@ -359,7 +382,7 @@ object Indicators {
             if (extS[i]) armS = i
             if (extB[i]) armB = i
 
-            // MHV
+            // MHV: after EXT, fails to break BB again + closes near mid/MA
             if (armS >= 0 && i > armS && i - armS <= 10 && bbUi.isFinite() && atri.isFinite() &&
                 hi < bbUi &&
                 min(abs(ci - bbMi), min(abs(ci - m5hi), abs(ci - m10hi))) <= atri * 0.5
@@ -377,7 +400,7 @@ object Indicators {
             if (armS >= 0 && i - armS > 10) armS = -1
             if (armB >= 0 && i - armB > 10) armB = -1
 
-            // RE first-entry + cooldown
+            // RE: first touch of MA5/10 zone + cooldown 3
             val touchB = if (atri.isFinite() && m5li.isFinite() && m10li.isFinite() && bbMi.isFinite()) {
                 val tol = atri * 0.10
                 val zbLo = min(m5li, m10li) - tol

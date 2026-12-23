@@ -33,6 +33,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -62,63 +63,33 @@ fun MtfPanelsScreen(
                     PanelTableHeader(listOf("TF" to 0.7f, "Tren EMA50" to 1.2f, "Sinyal (umur)" to 1.6f))
                     snapshot.swPanel.rows.forEachIndexed { idx, row ->
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = row.tfLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.paper,
-                                modifier = Modifier.weight(0.7f)
-                            )
-                            StatusCell(
-                                text = FormatUtils.trendText(row.trend),
-                                dir = row.trend,
-                                modifier = Modifier.weight(1.2f)
-                            )
+                            Text(row.tfLabel, style = MaterialTheme.typography.labelMedium, color = colors.paper, modifier = Modifier.weight(0.7f))
+                            StatusCell(FormatUtils.trendText(row.trend), row.trend, Modifier.weight(1.2f))
                             Spacer(modifier = Modifier.width(6.dp))
-                            StatusCell(
-                                text = row.signalText,
-                                dir = row.signalDir,
-                                modifier = Modifier.weight(1.6f)
-                            )
+                            StatusCell(row.signalText, row.signalDir, Modifier.weight(1.6f))
                         }
-                        if (idx < snapshot.swPanel.rows.lastIndex) {
-                            HorizontalDivider(color = colors.line, thickness = 1.dp)
-                        }
+                        if (idx < snapshot.swPanel.rows.lastIndex) HorizontalDivider(color = colors.line)
                     }
 
-                    val conf = snapshot.swPanel.confluenceDir
-                    val (verdictText, vBg, vFg) = when (conf) {
+                    val (verdictText, vBg, vFg) = when (snapshot.swPanel.confluenceDir) {
                         1 -> Triple("SW/ KONFLUENSI BUY", colors.bullBg, colors.bull)
                         -1 -> Triple("SW/ KONFLUENSI SELL", colors.bearBg, colors.bearSoft)
                         else -> Triple("SW/ Konfluensi: belum ada", colors.neutralBg, colors.muted)
                     }
                     Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(vBg)
-                            .padding(vertical = 8.dp, horizontal = 10.dp),
+                        modifier = Modifier.fillMaxWidth().background(vBg).padding(vertical = 8.dp, horizontal = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = verdictText,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = vFg,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.8.sp
-                        )
+                        Text(verdictText, style = MaterialTheme.typography.labelLarge, color = vFg, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
                     }
                     Text(
                         text = snapshot.swPanel.gateText,
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.muted,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(width = 0.5.dp, color = colors.line)
-                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                        modifier = Modifier.fillMaxWidth().border(0.5.dp, colors.line).padding(horizontal = 10.dp, vertical = 7.dp)
                     )
                 }
             }
@@ -131,11 +102,12 @@ fun MtfPanelsScreen(
                     OcsKvRow(
                         "Main → Eksekusi",
                         o.pairText,
-                        if (o.pairOk) colors.bull else colors.warn,
-                        if (o.pairOk) colors.bullBg else colors.warnBg
+                        if (o.pairing.aligned) colors.bull else colors.warn,
+                        if (o.pairing.aligned) colors.bullBg else colors.warnBg
                     )
+                    OcsKvRow("Mode Entry", o.entryModeLabel, colors.gold, colors.gold.copy(alpha = 0.14f))
                     OcsKvRow(
-                        "Tren filter (${o.mainTfLabel})",
+                        "Tren filter (${o.pairing.mainTf.label})",
                         FormatUtils.trendText(o.mainTrend),
                         trendFg(o.mainTrend),
                         trendBg(o.mainTrend)
@@ -146,30 +118,20 @@ fun MtfPanelsScreen(
                         if (o.isChoppy) colors.bearSoft else colors.bull,
                         if (o.isChoppy) colors.bearBg else colors.bullBg
                     )
-                    OcsKvRow(
-                        "Setup Buy",
-                        o.setupBuyText,
-                        if (o.setupBuyActive) colors.bull else colors.muted,
-                        if (o.setupBuyActive) colors.bullBg else colors.neutralBg
-                    )
-                    OcsKvRow(
-                        "Setup Sell",
-                        o.setupSellText,
-                        if (o.setupSellActive) colors.bearSoft else colors.muted,
-                        if (o.setupSellActive) colors.bearBg else colors.neutralBg
-                    )
+                    OcsKvRow("Setup Buy", o.setupBuyText, if (o.setupBuyActive) colors.bull else colors.muted, if (o.setupBuyActive) colors.bullBg else colors.neutralBg)
+                    OcsKvRow("Setup Sell", o.setupSellText, if (o.setupSellActive) colors.bearSoft else colors.muted, if (o.setupSellActive) colors.bearBg else colors.neutralBg)
                     OcsKvRow(
                         "Entry terakhir",
                         o.lastEntryText,
-                        trendFg(o.lastEntryDir),
-                        trendBg(o.lastEntryDir)
+                        if (o.lastEntryRejected) colors.muted else trendFg(o.lastEntryDir),
+                        if (o.lastEntryRejected) colors.neutralBg else trendBg(o.lastEntryDir)
                     )
                     OcsKvRow("SL / TP1", o.slTp1Text, colors.paper, Color.Transparent)
                     OcsKvRow(
                         "Verdict RR",
                         o.rrVerdictText,
-                        when (o.rrOk) { true -> colors.bull; false -> colors.bearSoft; null -> colors.muted },
-                        when (o.rrOk) { true -> colors.bullBg; false -> colors.bearBg; null -> colors.neutralBg },
+                        when (o.rrOk) { true -> colors.bull; false -> colors.muted; null -> colors.muted },
+                        when (o.rrOk) { true -> colors.bullBg; false -> colors.neutralBg; null -> colors.neutralBg },
                         isLast = true
                     )
                 }
@@ -189,29 +151,15 @@ fun MtfPanelsScreen(
                                 .testTag("radar_pair_${row.execTf.label.lowercase()}"),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = row.pairLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.paper,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.weight(1.0f)
-                            )
-                            StatusCell(
-                                text = FormatUtils.trendText(row.mainTrend),
-                                dir = row.mainTrend,
-                                modifier = Modifier.weight(1.2f)
-                            )
+                            Text(row.pairLabel, style = MaterialTheme.typography.labelMedium, color = colors.paper, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.0f))
+                            StatusCell(FormatUtils.trendText(row.mainTrend), row.mainTrend, Modifier.weight(1.2f))
                             Spacer(modifier = Modifier.width(6.dp))
                             Box(
                                 modifier = Modifier
                                     .weight(1.1f)
                                     .clip(RoundedCornerShape(6.dp))
                                     .background(if (row.isActive) colors.bullBg else colors.neutralBg)
-                                    .border(
-                                        1.dp,
-                                        if (row.isActive) colors.bull.copy(alpha = 0.5f) else colors.line,
-                                        RoundedCornerShape(6.dp)
-                                    )
+                                    .border(1.dp, if (row.isActive) colors.bull.copy(alpha = 0.5f) else colors.line, RoundedCornerShape(6.dp))
                                     .padding(horizontal = 8.dp, vertical = 4.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -223,9 +171,7 @@ fun MtfPanelsScreen(
                                 )
                             }
                         }
-                        if (idx < snapshot.radarRows.lastIndex) {
-                            HorizontalDivider(color = colors.line, thickness = 1.dp)
-                        }
+                        if (idx < snapshot.radarRows.lastIndex) HorizontalDivider(color = colors.line)
                     }
                 }
             }
@@ -234,70 +180,52 @@ fun MtfPanelsScreen(
         if (config.showLife) {
             item {
                 CockpitPanelCard(title = "OCS / Lifecycle", tag = "hakim waktu") {
-                    val hScroll = rememberScrollState()
-                    Column(modifier = Modifier.horizontalScroll(hScroll)) {
+                    Column(modifier = Modifier.horizontalScroll(rememberScrollState())) {
                         Row(
-                            modifier = Modifier
-                                .background(colors.over)
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            modifier = Modifier.background(colors.over).padding(horizontal = 10.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             LifeCell("#", 48.dp, colors.muted, true)
                             LifeCell("WAKTU", 88.dp, colors.muted, true)
-                            LifeCell("ARAH", 56.dp, colors.muted, true)
+                            LifeCell("MODE", 56.dp, colors.muted, true)
+                            LifeCell("ARAH", 54.dp, colors.muted, true)
                             LifeCell("ENTRY", 78.dp, colors.muted, true)
                             LifeCell("SL", 78.dp, colors.muted, true)
                             LifeCell("TP1", 78.dp, colors.muted, true)
                             LifeCell("TP2", 78.dp, colors.muted, true)
                             LifeCell("TP3", 78.dp, colors.muted, true)
-                            LifeCell("STATUS", 150.dp, colors.muted, true)
+                            LifeCell("STATUS", 160.dp, colors.muted, true)
                         }
                         if (snapshot.life.isEmpty()) {
-                            Box(
-                                modifier = Modifier
-                                    .width(654.dp)
-                                    .padding(vertical = 18.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "Belum ada sinyal lifecycle",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colors.muted
-                                )
+                            Box(modifier = Modifier.width(718.dp).padding(vertical = 18.dp), contentAlignment = Alignment.Center) {
+                                Text("Belum ada sinyal lifecycle", style = MaterialTheme.typography.labelMedium, color = colors.muted)
                             }
                         } else {
                             snapshot.life.forEachIndexed { idx, t ->
-                                val statusText = if (t.hits.isNotEmpty()) {
-                                    t.hits.joinToString(" › ") { "${it.name}HIT ${FormatUtils.tsStr(it.t)}" }
-                                } else t.status
-                                val stColor = when (t.status) {
-                                    "SLHIT", "EXPIRED" -> colors.bearSoft
-                                    "ACTIVE" -> colors.warn
+                                val statusText = when {
+                                    !t.ok -> "RR<MIN (${FormatUtils.num(t.rrBest, 1)})"
+                                    t.hits.isNotEmpty() -> t.hits.joinToString(" › ") { "${it.name}HIT ${FormatUtils.tsStr(it.t)}" }
+                                    else -> t.status
+                                }
+                                val stColor = when {
+                                    !t.ok -> colors.muted
+                                    t.status == "SLHIT" || t.status == "EXPIRED" -> colors.bearSoft
+                                    t.status == "ACTIVE" -> colors.warn
                                     else -> colors.bull
                                 }
-                                Row(
-                                    modifier = Modifier
-                                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    LifeCell("#${t.id}", 48.dp, colors.gold)
-                                    LifeCell(FormatUtils.tsStr(t.entryTime), 88.dp, colors.paper)
-                                    LifeCell(
-                                        if (t.dir == 1) "BUY" else "SELL",
-                                        56.dp,
-                                        if (t.dir == 1) colors.bull else colors.bearSoft,
-                                        true
-                                    )
-                                    LifeCell(FormatUtils.num(t.entry), 78.dp, colors.paper)
-                                    LifeCell(FormatUtils.num(t.sl), 78.dp, colors.bearSoft)
-                                    LifeCell(FormatUtils.num(t.tp1), 78.dp, colors.bull)
-                                    LifeCell(FormatUtils.num(t.tp2), 78.dp, colors.bull)
-                                    LifeCell(FormatUtils.num(t.tp3), 78.dp, colors.bull)
-                                    LifeCell(statusText, 150.dp, stColor, true)
+                                Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    LifeCell("#${t.id}", 48.dp, if (t.ok) colors.gold else colors.muted)
+                                    LifeCell(FormatUtils.tsStr(t.entryTime), 88.dp, if (t.ok) colors.paper else colors.muted)
+                                    LifeCell(t.entryMode.shortLabel, 56.dp, colors.info)
+                                    LifeCell(if (t.dir == 1) "BUY" else "SELL", 54.dp, if (!t.ok) colors.muted else if (t.dir == 1) colors.bull else colors.bearSoft, true)
+                                    LifeCell(FormatUtils.num(t.entry), 78.dp, if (t.ok) colors.paper else colors.muted)
+                                    LifeCell(FormatUtils.num(t.sl), 78.dp, if (t.ok) colors.bearSoft else colors.muted)
+                                    LifeCell(FormatUtils.num(t.tp1), 78.dp, if (t.ok) colors.bull else colors.muted)
+                                    LifeCell(FormatUtils.num(t.tp2), 78.dp, if (t.ok) colors.bull else colors.muted)
+                                    LifeCell(FormatUtils.num(t.tp3), 78.dp, if (t.ok) colors.bull else colors.muted)
+                                    LifeCell(statusText, 160.dp, stColor, true)
                                 }
-                                if (idx < snapshot.life.lastIndex) {
-                                    HorizontalDivider(color = colors.line, thickness = 1.dp)
-                                }
+                                if (idx < snapshot.life.lastIndex) HorizontalDivider(color = colors.line)
                             }
                         }
                     }
@@ -308,16 +236,11 @@ fun MtfPanelsScreen(
         if (!config.showSW && !config.showOCS && !config.showRadar && !config.showLife) {
             item {
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colors.surf)
-                        .border(1.dp, colors.line, RoundedCornerShape(12.dp))
-                        .padding(24.dp),
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.surf).border(1.dp, colors.line, RoundedCornerShape(12.dp)).padding(24.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Semua panel MTF disembunyikan. Aktifkan melalui Engine Controls.",
+                        text = "Semua panel MTF disembunyikan. Aktifkan melalui Kontrol Engine.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.muted,
                         textAlign = TextAlign.Center
@@ -333,9 +256,7 @@ fun MtfPanelsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.subtle,
                 textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 10.dp)
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp)
             )
         }
     }
@@ -360,30 +281,15 @@ fun CockpitPanelCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(
-                    if (headerGold) {
-                        Brush.horizontalGradient(listOf(colors.surf2, colors.over))
-                    } else {
-                        Brush.horizontalGradient(listOf(colors.royal, colors.royalDark))
-                    }
+                    if (headerGold) Brush.horizontalGradient(listOf(colors.surf2, colors.over))
+                    else Brush.horizontalGradient(listOf(colors.royal, colors.royalDark))
                 )
                 .padding(horizontal = 12.dp, vertical = 9.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = title.uppercase(),
-                style = MaterialTheme.typography.titleSmall,
-                color = if (headerGold) colors.gold else Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (tag != null) {
-                Text(
-                    text = tag,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (headerGold) colors.muted else Color.White.copy(alpha = 0.85f)
-                )
-            }
+            Text(title.uppercase(), style = MaterialTheme.typography.titleSmall, color = if (headerGold) colors.gold else Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (tag != null) Text(tag, style = MaterialTheme.typography.labelSmall, color = if (headerGold) colors.muted else Color.White.copy(alpha = 0.85f))
         }
         content()
     }
@@ -393,20 +299,11 @@ fun CockpitPanelCard(
 private fun PanelTableHeader(cols: List<Pair<String, Float>>) {
     val colors = BbmaTheme.colors
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(colors.over.copy(alpha = 0.6f))
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+        modifier = Modifier.fillMaxWidth().background(colors.over.copy(alpha = 0.6f)).padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         cols.forEach { (label, weight) ->
-            Text(
-                text = label.uppercase(),
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.muted,
-                modifier = Modifier.weight(weight),
-                maxLines = 1
-            )
+            Text(label.uppercase(), style = MaterialTheme.typography.labelSmall, color = colors.muted, modifier = Modifier.weight(weight), maxLines = 1)
         }
     }
 }
@@ -414,71 +311,34 @@ private fun PanelTableHeader(cols: List<Pair<String, Float>>) {
 @Composable
 private fun StatusCell(text: String, dir: Int, modifier: Modifier = Modifier) {
     Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(5.dp))
-            .background(trendBg(dir))
-            .padding(horizontal = 6.dp, vertical = 3.dp),
+        modifier = modifier.clip(RoundedCornerShape(5.dp)).background(trendBg(dir)).padding(horizontal = 6.dp, vertical = 3.dp),
         contentAlignment = Alignment.CenterStart
     ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            color = trendFg(dir),
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Text(text, style = MaterialTheme.typography.labelSmall, color = trendFg(dir), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
-private fun OcsKvRow(
-    key: String,
-    value: String,
-    valFg: Color,
-    valBg: Color,
-    isLast: Boolean = false
-) {
+private fun OcsKvRow(key: String, value: String, valFg: Color, valBg: Color, isLast: Boolean = false) {
     val colors = BbmaTheme.colors
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 7.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(
-            text = key,
-            style = MaterialTheme.typography.labelSmall,
-            color = colors.muted,
-            modifier = Modifier.weight(0.95f)
-        )
+        Text(key, style = MaterialTheme.typography.labelSmall, color = colors.muted, modifier = Modifier.weight(0.95f))
         Box(
-            modifier = Modifier
-                .weight(1.3f)
-                .clip(RoundedCornerShape(5.dp))
-                .background(valBg)
-                .padding(horizontal = 7.dp, vertical = 4.dp),
+            modifier = Modifier.weight(1.3f).clip(RoundedCornerShape(5.dp)).background(valBg).padding(horizontal = 7.dp, vertical = 4.dp),
             contentAlignment = Alignment.CenterEnd
         ) {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.labelSmall,
-                color = valFg,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.End
-            )
+            Text(value, style = MaterialTheme.typography.labelSmall, color = valFg, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
         }
     }
-    if (!isLast) {
-        HorizontalDivider(color = colors.line, thickness = 1.dp)
-    }
+    if (!isLast) HorizontalDivider(color = colors.line)
 }
 
 @Composable
-private fun LifeCell(text: String, width: androidx.compose.ui.unit.Dp, color: Color, bold: Boolean = false) {
+private fun LifeCell(text: String, width: Dp, color: Color, bold: Boolean = false) {
     Text(
         text = text,
         style = MaterialTheme.typography.labelSmall,
@@ -486,9 +346,7 @@ private fun LifeCell(text: String, width: androidx.compose.ui.unit.Dp, color: Co
         fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
-        modifier = Modifier
-            .width(width)
-            .padding(end = 6.dp)
+        modifier = Modifier.width(width).padding(end = 6.dp)
     )
 }
 

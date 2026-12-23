@@ -35,15 +35,27 @@ enum class Timeframe(val minutes: Int, val label: String) {
         val mtfList = listOf(M15, H1, H4, D1)
         val pairList = listOf(D1 to H1, H4 to M15, H1 to M5, M15 to M1)
         fun fromMinutes(m: Int): Timeframe = entries.firstOrNull { it.minutes == m } ?: M15
-        fun fromLabel(label: String): Timeframe =
-            entries.firstOrNull { it.label.equals(label, ignoreCase = true) || (label == "D1" && it == D1) } ?: M15
     }
+}
+
+enum class EntryMode(val label: String, val shortLabel: String, val fibRatio: Double?) {
+    BREAK_CLOSE("Break Close", "Break", null),
+    FIB_382("Fib 38.2%", "38.2%", 0.382),
+    FIB_500("Fib 50%", "50%", 0.500),
+    FIB_618("Fib 61.8%", "61.8%", 0.618)
+}
+
+enum class BreakTrigger(val label: String) {
+    WICK("Wick"),
+    BODY("Body")
 }
 
 data class EngineConfig(
     val symbol: MarketSymbol = MarketSymbol.XAUUSD,
     val tf: Timeframe = Timeframe.M15,
     val autoPair: Boolean = true,
+    val entryMode: EntryMode = EntryMode.BREAK_CLOSE,
+    val breakTrigger: BreakTrigger = BreakTrigger.WICK,
     val minRR: Double = 1.2,
     val tp1: Double = 1.2,
     val tp2: Double = 2.0,
@@ -60,10 +72,29 @@ data class EngineConfig(
     val showOCS: Boolean = true,
     val showRadar: Boolean = true,
     val showLife: Boolean = true,
-    val speedBarsPerSec: Int = 4
+    val speedBarsPerSec: Int = 4,
+    val manualMainTf: Timeframe = Timeframe.H4
 ) {
-    fun mainTimeframe(): Timeframe = if (autoPair) tf.autoPairMain() else Timeframe.H4
+    fun mainTimeframe(): Timeframe = if (autoPair) tf.autoPairMain() else manualMainTf
+
+    /** Single source of truth for active execution TF matching the resolved main TF. */
+    fun activeExecTimeframe(): Timeframe = when (mainTimeframe()) {
+        Timeframe.D1 -> Timeframe.H1
+        Timeframe.H4 -> Timeframe.M15
+        Timeframe.H1 -> Timeframe.M5
+        else -> Timeframe.M1
+    }
+
+    fun isPairAligned(): Boolean = tf == activeExecTimeframe()
 }
+
+data class PairingInfo(
+    val mainTf: Timeframe,
+    val execTf: Timeframe,
+    val chartTf: Timeframe,
+    val aligned: Boolean,
+    val autoPair: Boolean
+)
 
 data class Candle(
     val t: Long,
@@ -118,12 +149,24 @@ data class OcsSetup(
     val bodyHi: Double,
     val bodyLo: Double,
     var used: Boolean = false,
-    var dead: Boolean = false
+    var dead: Boolean = false,
+    var voided: Boolean = false
 )
+
+data class FibLevels(
+    val fib0: Double,
+    val fib382: Double,
+    val fib50: Double,
+    val fib618: Double,
+    val fib100: Double
+) {
+    fun at(ratio: Double): Double = fib0 + (fib100 - fib0) * ratio
+}
 
 data class TradeHit(
     val name: String,
-    val t: Long
+    val t: Long,
+    val barIndex: Int
 )
 
 data class OcsTrade(
@@ -136,24 +179,30 @@ data class OcsTrade(
     val tp1: Double,
     val tp2: Double,
     val tp3: Double,
-    val rr: Double,
+    val rrBest: Double,
     val ok: Boolean,
-    var status: String = "ACTIVE",
+    val fib: FibLevels,
+    val entryMode: EntryMode,
+    var status: String = if (ok) "ACTIVE" else "RR<MIN",
     val hits: MutableList<TradeHit> = mutableListOf(),
     val setupSrc: String,
     val expireBar: Int,
-    var closed: Boolean = false,
-    var journaled: Boolean = false
+    var closed: Boolean = !ok,
+    var journaled: Boolean = !ok
 )
 
 data class PendingOrder(
     val dir: Int,
     val sl: Double,
-    val entryBar: Int,
-    val src: String
+    val breakBar: Int,
+    val entryBarMin: Int,
+    val src: String,
+    val fib: FibLevels,
+    val entryMode: EntryMode,
+    val expireBar: Int
 )
 
-enum class EngineEventType { OCS, REJECTED, TP, SL, SETUP, BREAK }
+enum class EngineEventType { OCS, REJECTED, TP, SL, SETUP, BREAK, VOID }
 
 data class EngineEvent(
     val barIndex: Int,
@@ -186,18 +235,19 @@ data class SwPanelState(
 )
 
 data class OcsPanelState(
+    val pairing: PairingInfo,
     val pairText: String,
-    val pairOk: Boolean,
     val mainTrend: Int,
-    val mainTfLabel: String,
     val chopValue: Double,
     val isChoppy: Boolean,
+    val entryModeLabel: String,
     val setupBuyText: String,
     val setupBuyActive: Boolean,
     val setupSellText: String,
     val setupSellActive: Boolean,
     val lastEntryText: String,
     val lastEntryDir: Int,
+    val lastEntryRejected: Boolean,
     val slTp1Text: String,
     val rrVerdictText: String,
     val rrOk: Boolean?
@@ -227,6 +277,37 @@ data class CockpitSnapshot(
     val priceChangePct: Double,
     val lastTimestampMs: Long,
     val totalChartBars: Int
+)
+
+data class JournalTrade(
+    val id: String,
+    val timeMs: Long,
+    val symbol: String,
+    val tf: String,
+    val setup: String,
+    val dir: String,
+    val entry: Double,
+    val sl: Double,
+    val exitPrice: Double,
+    val rResult: Double,
+    val status: String,
+    val emotion: String,
+    val followed: Boolean,
+    val notes: String,
+    val src: String,
+    val displayOrder: Int = 0
+)
+
+data class SavedView(
+    val id: Int,
+    val name: String,
+    val query: String,
+    val setupFilter: String,
+    val dirFilter: String,
+    val statusFilter: String,
+    val followFilter: String,
+    val sortKey: String,
+    val sortDir: Int
 )
 
 data class AnalyticsSummary(

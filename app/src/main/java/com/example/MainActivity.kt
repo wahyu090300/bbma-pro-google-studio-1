@@ -1,15 +1,15 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -18,20 +18,22 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.CandlestickChart
 import androidx.compose.material.icons.filled.Dashboard
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.CandlestickChart
 import androidx.compose.material.icons.outlined.Dashboard
-import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -62,12 +64,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.data.JournalTradeEntity
+import com.example.engine.JournalTrade
 import com.example.ui.components.CockpitHeader
-import com.example.ui.components.EngineControlsSheet
+import com.example.ui.components.EngineControlsContent
 import com.example.ui.components.TradeEditorSheet
 import com.example.ui.screens.AnalyticsScreen
 import com.example.ui.screens.ChartScreen
@@ -103,8 +107,8 @@ private data class NavEntry(
 private val navEntries = listOf(
     NavEntry(CockpitTab.CHART, "Chart", Icons.Filled.CandlestickChart, Icons.Outlined.CandlestickChart),
     NavEntry(CockpitTab.MTF, "MTF", Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
-    NavEntry(CockpitTab.JOURNAL, "Journal", Icons.Filled.ReceiptLong, Icons.Outlined.ReceiptLong),
-    NavEntry(CockpitTab.ANALYTICS, "Analytics", Icons.Filled.Analytics, Icons.Outlined.Analytics)
+    NavEntry(CockpitTab.JOURNAL, "Jurnal", Icons.AutoMirrored.Filled.ReceiptLong, Icons.AutoMirrored.Outlined.ReceiptLong),
+    NavEntry(CockpitTab.ANALYTICS, "Analitik", Icons.Filled.Analytics, Icons.Outlined.Analytics)
 )
 
 @Composable
@@ -125,9 +129,8 @@ fun BbmaCockpitApp(viewModel: CockpitViewModel = viewModel()) {
     val analytics by viewModel.analytics.collectAsStateWithLifecycle()
     val monteCarlo by viewModel.monteCarlo.collectAsStateWithLifecycle()
 
-    var showControlsSheet by remember { mutableStateOf(false) }
     var editorOpen by remember { mutableStateOf(false) }
-    var editingTrade by remember { mutableStateOf<JournalTradeEntity?>(null) }
+    var editingTrade by remember { mutableStateOf<JournalTrade?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -144,20 +147,17 @@ fun BbmaCockpitApp(viewModel: CockpitViewModel = viewModel()) {
         }
     }
 
-    // Zero-permission Storage Access Framework CSV export
-    val csvLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("text/csv")
-    ) { uri ->
-        if (uri != null) {
-            runCatching {
-                val csv = viewModel.buildCsvContent()
-                context.contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(csv.toByteArray(Charsets.UTF_8))
-                }
-                viewModel.notifyMessage("CSV disimpan")
-            }.onFailure {
-                viewModel.notifyMessage("Gagal mengekspor CSV")
+    val shareCsv: () -> Unit = {
+        runCatching {
+            val csv = viewModel.buildCsvContent()
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/csv"
+                putExtra(Intent.EXTRA_SUBJECT, "bbma_journal.csv")
+                putExtra(Intent.EXTRA_TEXT, csv)
             }
+            context.startActivity(Intent.createChooser(sendIntent, "Bagikan CSV Jurnal"))
+        }.onFailure {
+            viewModel.notifyMessage("Gagal membagikan CSV")
         }
     }
 
@@ -170,7 +170,6 @@ fun BbmaCockpitApp(viewModel: CockpitViewModel = viewModel()) {
             .fillMaxSize()
             .background(colors.bg)
             .drawBehind {
-                // Subtle ambient terminal glow matching the cockpit prototype
                 drawRect(
                     brush = Brush.radialGradient(
                         colors = listOf(colors.gold.copy(alpha = 0.08f), Color.Transparent),
@@ -198,31 +197,22 @@ fun BbmaCockpitApp(viewModel: CockpitViewModel = viewModel()) {
                     snapshot = snapshot,
                     soundOn = soundOn,
                     onToggleSound = viewModel::toggleSound,
-                    onOpenControls = { showControlsSheet = true },
-                    onExportCsv = { csvLauncher.launch("bbma_journal.csv") },
+                    onShareCsv = shareCsv,
                     modifier = Modifier.statusBarsPadding()
                 )
             },
             bottomBar = {
                 if (!isExpanded) {
-                    NavigationBar(
-                        containerColor = colors.surf,
-                        contentColor = colors.paper
-                    ) {
+                    NavigationBar(containerColor = colors.surf, contentColor = colors.paper) {
                         navEntries.forEach { entry ->
                             val selected = activeTab == entry.tab
                             NavigationBarItem(
                                 selected = selected,
                                 onClick = { viewModel.selectTab(entry.tab) },
                                 icon = {
-                                    Icon(
-                                        imageVector = if (selected) entry.selectedIcon else entry.unselectedIcon,
-                                        contentDescription = entry.label
-                                    )
+                                    Icon(if (selected) entry.selectedIcon else entry.unselectedIcon, contentDescription = entry.label)
                                 },
-                                label = {
-                                    Text(entry.label, style = MaterialTheme.typography.labelSmall)
-                                },
+                                label = { Text(entry.label, style = MaterialTheme.typography.labelSmall) },
                                 colors = NavigationBarItemDefaults.colors(
                                     selectedIconColor = colors.onGold,
                                     selectedTextColor = colors.gold,
@@ -237,11 +227,7 @@ fun BbmaCockpitApp(viewModel: CockpitViewModel = viewModel()) {
                 }
             }
         ) { innerPadding ->
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-            ) {
+            Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
                 if (isExpanded) {
                     NavigationRail(
                         containerColor = colors.surf,
@@ -254,14 +240,9 @@ fun BbmaCockpitApp(viewModel: CockpitViewModel = viewModel()) {
                                 selected = selected,
                                 onClick = { viewModel.selectTab(entry.tab) },
                                 icon = {
-                                    Icon(
-                                        imageVector = if (selected) entry.selectedIcon else entry.unselectedIcon,
-                                        contentDescription = entry.label
-                                    )
+                                    Icon(if (selected) entry.selectedIcon else entry.unselectedIcon, contentDescription = entry.label)
                                 },
-                                label = {
-                                    Text(entry.label, style = MaterialTheme.typography.labelSmall)
-                                },
+                                label = { Text(entry.label, style = MaterialTheme.typography.labelSmall) },
                                 colors = NavigationRailItemDefaults.colors(
                                     selectedIconColor = colors.onGold,
                                     selectedTextColor = colors.gold,
@@ -273,12 +254,37 @@ fun BbmaCockpitApp(viewModel: CockpitViewModel = viewModel()) {
                             )
                         }
                     }
+
+                    // Persistent always-visible Engine Controls side panel on tablets
+                    Column(
+                        modifier = Modifier
+                            .width(276.dp)
+                            .fillMaxHeight()
+                            .background(colors.bg2)
+                            .border(width = 0.5.dp, color = colors.line)
+                            .verticalScroll(rememberScrollState())
+                            .padding(12.dp)
+                    ) {
+                        Text(
+                            text = "KONTROL ENGINE",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colors.gold,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.4.sp,
+                            modifier = Modifier.padding(bottom = 10.dp)
+                        )
+                        EngineControlsContent(
+                            config = config,
+                            seed = seed,
+                            onUpdateConfig = viewModel::updateConfig,
+                            onReset = viewModel::resetDefaults,
+                            onRandomize = viewModel::randomizeSeed
+                        )
+                    }
                 }
 
                 Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
                     contentAlignment = Alignment.TopCenter
                 ) {
                     val currentSnapshot = snapshot
@@ -287,7 +293,7 @@ fun BbmaCockpitApp(viewModel: CockpitViewModel = viewModel()) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 CircularProgressIndicator(color = colors.gold)
                                 Text(
-                                    text = "Memuat engine BBMA…",
+                                    text = "Memuat engine BBMA (40.000 bar)…",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = colors.muted,
                                     modifier = Modifier.padding(top = 12.dp)
@@ -298,20 +304,20 @@ fun BbmaCockpitApp(viewModel: CockpitViewModel = viewModel()) {
                         Crossfade(
                             targetState = activeTab,
                             label = "cockpit_tabs",
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .widthIn(max = if (isExpanded) 1100.dp else 720.dp)
+                            modifier = Modifier.fillMaxWidth().widthIn(max = if (isExpanded) 1100.dp else 720.dp)
                         ) { tab ->
                             when (tab) {
                                 CockpitTab.CHART -> ChartScreen(
                                     snapshot = currentSnapshot,
                                     config = config,
+                                    seed = seed,
                                     isPlaying = isPlaying,
                                     isExpanded = isExpanded,
                                     onTogglePlay = viewModel::togglePlay,
                                     onStep = viewModel::stepForward,
                                     onUpdateConfig = viewModel::updateConfig,
-                                    onOpenControls = { showControlsSheet = true },
+                                    onReset = viewModel::resetDefaults,
+                                    onRandomize = viewModel::randomizeSeed,
                                     onOpenMtf = { viewModel.selectTab(CockpitTab.MTF) }
                                 )
 
@@ -336,7 +342,7 @@ fun BbmaCockpitApp(viewModel: CockpitViewModel = viewModel()) {
                                     onClearSelection = viewModel::clearSelection,
                                     onBulkDelete = { viewModel.deleteTrades(selectedIds.toList()) },
                                     onBulkFollow = viewModel::markSelectedFollowed,
-                                    onMoveTrade = viewModel::moveTrade,
+                                    onReorderTrade = viewModel::reorderTrade,
                                     onSaveView = viewModel::saveCurrentView,
                                     onApplyView = viewModel::applySavedView,
                                     onDeleteView = viewModel::deleteSavedView,
@@ -357,17 +363,6 @@ fun BbmaCockpitApp(viewModel: CockpitViewModel = viewModel()) {
                 }
             }
         }
-    }
-
-    if (showControlsSheet) {
-        EngineControlsSheet(
-            config = config,
-            seed = seed,
-            onUpdateConfig = viewModel::updateConfig,
-            onReset = viewModel::resetDefaults,
-            onRandomize = viewModel::randomizeSeed,
-            onDismiss = { showControlsSheet = false }
-        )
     }
 
     if (editorOpen) {

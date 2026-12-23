@@ -4,33 +4,31 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -49,6 +47,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -56,25 +56,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.example.R
-import com.example.data.JournalTradeEntity
-import com.example.data.SavedViewEntity
 import com.example.engine.FormatUtils
+import com.example.engine.JournalTrade
+import com.example.engine.SavedView
 import com.example.ui.theme.BbmaTheme
 import com.example.viewmodel.JournalFilterState
 
 @Composable
 fun JournalScreen(
-    trades: List<JournalTradeEntity>,
+    trades: List<JournalTrade>,
     filter: JournalFilterState,
     selectedIds: Set<String>,
-    savedViews: List<SavedViewEntity>,
+    savedViews: List<SavedView>,
     onFilterChange: ((JournalFilterState) -> JournalFilterState) -> Unit,
     onToggleSort: (String) -> Unit,
     onToggleSelection: (String) -> Unit,
@@ -82,17 +86,23 @@ fun JournalScreen(
     onClearSelection: () -> Unit,
     onBulkDelete: () -> Unit,
     onBulkFollow: () -> Unit,
-    onMoveTrade: (String, Boolean) -> Unit,
+    onReorderTrade: (Int, Int) -> Unit,
     onSaveView: (String) -> Unit,
-    onApplyView: (SavedViewEntity) -> Unit,
+    onApplyView: (SavedView) -> Unit,
     onDeleteView: (Int) -> Unit,
-    onEditTrade: (JournalTradeEntity?) -> Unit,
+    onEditTrade: (JournalTrade?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = BbmaTheme.colors
+    val density = LocalDensity.current
+    val rowHeightPx = with(density) { 82.dp.toPx() }
+
     var showSaveViewRow by remember { mutableStateOf(false) }
     var viewNameInput by remember { mutableStateOf("") }
     var showViewsMenu by remember { mutableStateOf(false) }
+
+    var draggingIndex by remember { mutableIntStateOf(-1) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -114,29 +124,13 @@ fun JournalScreen(
                         value = filter.query,
                         onValueChange = { q -> onFilterChange { it.copy(query = q) } },
                         placeholder = {
-                            Text(
-                                "Cari simbol / setup / catatan…",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.muted
-                            )
+                            Text("Cari simbol / setup / catatan…", style = MaterialTheme.typography.bodySmall, color = colors.muted)
                         },
-                        leadingIcon = {
-                            Icon(
-                                Icons.Default.Search,
-                                contentDescription = null,
-                                tint = colors.muted,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = colors.muted, modifier = Modifier.size(18.dp)) },
                         trailingIcon = {
                             if (filter.query.isNotEmpty()) {
                                 IconButton(onClick = { onFilterChange { it.copy(query = "") } }) {
-                                    Icon(
-                                        Icons.Default.Close,
-                                        contentDescription = "Hapus pencarian",
-                                        tint = colors.muted,
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                    Icon(Icons.Default.Close, contentDescription = "Hapus pencarian", tint = colors.muted, modifier = Modifier.size(16.dp))
                                 }
                             }
                         },
@@ -151,9 +145,7 @@ fun JournalScreen(
                             unfocusedContainerColor = colors.surf
                         ),
                         textStyle = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("journal_search_input")
+                        modifier = Modifier.weight(1f).testTag("journal_search_input")
                     )
 
                     Box {
@@ -165,18 +157,9 @@ fun JournalScreen(
                                 .border(1.dp, colors.line2, RoundedCornerShape(8.dp))
                                 .testTag("saved_views_menu_button")
                         ) {
-                            Icon(
-                                Icons.Default.BookmarkAdd,
-                                contentDescription = "Saved views",
-                                tint = colors.gold,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Icon(Icons.Default.BookmarkAdd, contentDescription = "Saved views", tint = colors.gold, modifier = Modifier.size(20.dp))
                         }
-                        DropdownMenu(
-                            expanded = showViewsMenu,
-                            onDismissRequest = { showViewsMenu = false },
-                            containerColor = colors.over
-                        ) {
+                        DropdownMenu(expanded = showViewsMenu, onDismissRequest = { showViewsMenu = false }, containerColor = colors.over) {
                             DropdownMenuItem(
                                 text = { Text("+ Simpan view saat ini", color = colors.gold) },
                                 onClick = {
@@ -185,26 +168,15 @@ fun JournalScreen(
                                 }
                             )
                             if (savedViews.isEmpty()) {
-                                DropdownMenuItem(
-                                    text = { Text("Belum ada saved views", color = colors.muted) },
-                                    onClick = { showViewsMenu = false }
-                                )
+                                DropdownMenuItem(text = { Text("Belum ada saved views", color = colors.muted) }, onClick = { showViewsMenu = false })
                             } else {
                                 savedViews.forEach { sv ->
                                     DropdownMenuItem(
                                         text = {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 Text(sv.name, color = colors.paper, modifier = Modifier.weight(1f))
                                                 IconButton(onClick = { onDeleteView(sv.id) }) {
-                                                    Icon(
-                                                        Icons.Default.Delete,
-                                                        contentDescription = "Hapus view",
-                                                        tint = colors.bearSoft,
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
+                                                    Icon(Icons.Default.Delete, contentDescription = "Hapus view", tint = colors.bearSoft, modifier = Modifier.size(16.dp))
                                                 }
                                             }
                                         },
@@ -220,11 +192,7 @@ fun JournalScreen(
                 }
 
                 AnimatedVisibility(visible = showSaveViewRow) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = viewNameInput,
                             onValueChange = { viewNameInput = it },
@@ -243,20 +211,14 @@ fun JournalScreen(
                             onSaveView(viewNameInput)
                             viewNameInput = ""
                             showSaveViewRow = false
-                        }) {
-                            Text("Simpan", color = colors.gold, fontWeight = FontWeight.Bold)
-                        }
-                        TextButton(onClick = { showSaveViewRow = false }) {
-                            Text("Batal", color = colors.muted)
-                        }
+                        }) { Text("Simpan", color = colors.gold, fontWeight = FontWeight.Bold) }
+                        TextButton(onClick = { showSaveViewRow = false }) { Text("Batal", color = colors.muted) }
                     }
                 }
 
                 // Filter chips row
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -265,8 +227,7 @@ fun JournalScreen(
                         selected = filter.setup.isNotEmpty(),
                         onClick = {
                             val opts = listOf("", "OCS", "SW", "EXT", "RE")
-                            val next = opts[(opts.indexOf(filter.setup) + 1) % opts.size]
-                            onFilterChange { it.copy(setup = next) }
+                            onFilterChange { it.copy(setup = opts[(opts.indexOf(it.setup) + 1) % opts.size]) }
                         }
                     )
                     CycleFilterChip(
@@ -274,8 +235,7 @@ fun JournalScreen(
                         selected = filter.dir.isNotEmpty(),
                         onClick = {
                             val opts = listOf("", "BUY", "SELL")
-                            val next = opts[(opts.indexOf(filter.dir) + 1) % opts.size]
-                            onFilterChange { it.copy(dir = next) }
+                            onFilterChange { it.copy(dir = opts[(opts.indexOf(it.dir) + 1) % opts.size]) }
                         }
                     )
                     CycleFilterChip(
@@ -283,30 +243,22 @@ fun JournalScreen(
                         selected = filter.status.isNotEmpty(),
                         onClick = {
                             val opts = listOf("", "WIN", "LOSS", "OPEN")
-                            val next = opts[(opts.indexOf(filter.status) + 1) % opts.size]
-                            onFilterChange { it.copy(status = next) }
+                            onFilterChange { it.copy(status = opts[(opts.indexOf(it.status) + 1) % opts.size]) }
                         }
                     )
                     CycleFilterChip(
-                        label = when (filter.followed) {
-                            "1" -> "Ikut aturan"
-                            "0" -> "Langgar"
-                            else -> "Disiplin: Semua"
-                        },
+                        label = when (filter.followed) { "1" -> "Ikut aturan"; "0" -> "Langgar"; else -> "Disiplin: Semua" },
                         selected = filter.followed.isNotEmpty(),
                         onClick = {
                             val opts = listOf("", "1", "0")
-                            val next = opts[(opts.indexOf(filter.followed) + 1) % opts.size]
-                            onFilterChange { it.copy(followed = next) }
+                            onFilterChange { it.copy(followed = opts[(opts.indexOf(it.followed) + 1) % opts.size]) }
                         }
                     )
                 }
 
                 // Sort row
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -324,16 +276,12 @@ fun JournalScreen(
                                 .clickable { onToggleSort(k) }
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
-                            Text(
-                                text = "$label$arrow",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (active) colors.gold else colors.muted
-                            )
+                            Text("$label$arrow", style = MaterialTheme.typography.labelSmall, color = if (active) colors.gold else colors.muted)
                         }
                     }
                     TextButton(onClick = onSelectAll) {
                         Text(
-                            text = if (selectedIds.size == trades.size && trades.isNotEmpty()) "Batal pilih" else "Pilih semua",
+                            if (selectedIds.size == trades.size && trades.isNotEmpty()) "Batal pilih" else "Pilih semua",
                             style = MaterialTheme.typography.labelSmall,
                             color = colors.info
                         )
@@ -347,17 +295,12 @@ fun JournalScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(colors.gold.copy(alpha = 0.12f))
-                        .border(width = 1.dp, color = colors.gold)
+                        .border(1.dp, colors.gold)
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = "${selectedIds.size} dipilih",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.gold,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Text("${selectedIds.size} dipilih", style = MaterialTheme.typography.labelMedium, color = colors.gold, fontWeight = FontWeight.Bold)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         TextButton(onClick = onBulkFollow, modifier = Modifier.testTag("bulk_follow_button")) {
                             Text("Ikut aturan", color = colors.bull, style = MaterialTheme.typography.labelSmall)
@@ -372,31 +315,12 @@ fun JournalScreen(
                 }
             }
 
-            // List of trades
             if (trades.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(32.dp),
-                    contentAlignment = Alignment.Center
-                ) {
+                Box(modifier = Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(
-                            Icons.Outlined.ReceiptLong,
-                            contentDescription = null,
-                            tint = colors.subtle,
-                            modifier = Modifier.size(48.dp)
-                        )
-                        Text(
-                            text = "Tidak ada trade yang cocok.",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = colors.muted
-                        )
-                        Text(
-                            text = "Ubah filter pencarian atau tekan + Trade untuk mencatat entry baru.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.subtle
-                        )
+                        Icon(Icons.AutoMirrored.Outlined.ReceiptLong, contentDescription = null, tint = colors.subtle, modifier = Modifier.size(48.dp))
+                        Text("Tidak ada trade yang cocok.", style = MaterialTheme.typography.titleMedium, color = colors.muted)
+                        Text("Ubah filter pencarian atau tekan + Trade untuk mencatat entry baru.", style = MaterialTheme.typography.bodySmall, color = colors.subtle)
                     }
                 }
             } else {
@@ -406,15 +330,34 @@ fun JournalScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     itemsIndexed(trades, key = { _, t -> t.id }) { idx, trade ->
+                        val isDragging = draggingIndex == idx
                         JournalTradeCard(
                             trade = trade,
                             selected = trade.id in selectedIds,
-                            canMoveUp = idx > 0,
-                            canMoveDown = idx < trades.lastIndex,
+                            isDragging = isDragging,
+                            offsetY = if (isDragging) dragOffsetY else 0f,
                             onToggleSelect = { onToggleSelection(trade.id) },
                             onClick = { onEditTrade(trade) },
-                            onMoveUp = { onMoveTrade(trade.id, true) },
-                            onMoveDown = { onMoveTrade(trade.id, false) }
+                            onDragStart = {
+                                draggingIndex = idx
+                                dragOffsetY = 0f
+                            },
+                            onDragDelta = { dy ->
+                                dragOffsetY += dy
+                                if (dragOffsetY > rowHeightPx && draggingIndex < trades.lastIndex) {
+                                    onReorderTrade(draggingIndex, draggingIndex + 1)
+                                    draggingIndex++
+                                    dragOffsetY -= rowHeightPx
+                                } else if (dragOffsetY < -rowHeightPx && draggingIndex > 0) {
+                                    onReorderTrade(draggingIndex, draggingIndex - 1)
+                                    draggingIndex--
+                                    dragOffsetY += rowHeightPx
+                                }
+                            },
+                            onDragEnd = {
+                                draggingIndex = -1
+                                dragOffsetY = 0f
+                            }
                         )
                     }
                 }
@@ -426,16 +369,9 @@ fun JournalScreen(
             containerColor = colors.gold,
             contentColor = colors.onGold,
             shape = RoundedCornerShape(14.dp),
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(16.dp)
-                .testTag("add_trade_fab")
+            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).testTag("add_trade_fab")
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
+            Row(modifier = Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(Icons.Default.Add, contentDescription = stringResource(R.string.cd_add_trade))
                 Text("Trade", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
             }
@@ -449,13 +385,7 @@ private fun CycleFilterChip(label: String, selected: Boolean, onClick: () -> Uni
     FilterChip(
         selected = selected,
         onClick = onClick,
-        label = {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 1
-            )
-        },
+        label = { Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
         colors = FilterChipDefaults.filterChipColors(
             containerColor = colors.surf,
             labelColor = colors.muted,
@@ -473,89 +403,68 @@ private fun CycleFilterChip(label: String, selected: Boolean, onClick: () -> Uni
 
 @Composable
 private fun JournalTradeCard(
-    trade: JournalTradeEntity,
+    trade: JournalTrade,
     selected: Boolean,
-    canMoveUp: Boolean,
-    canMoveDown: Boolean,
+    isDragging: Boolean,
+    offsetY: Float,
     onToggleSelect: () -> Unit,
     onClick: () -> Unit,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit
+    onDragStart: () -> Unit,
+    onDragDelta: (Float) -> Unit,
+    onDragEnd: () -> Unit
 ) {
     val colors = BbmaTheme.colors
-    val rColor = when {
-        trade.rResult > 0 -> colors.bull
-        trade.rResult < 0 -> colors.bearSoft
-        else -> colors.warn
-    }
+    val rColor = when { trade.rResult > 0 -> colors.bull; trade.rResult < 0 -> colors.bearSoft; else -> colors.warn }
     val dirBg = if (trade.dir == "BUY") colors.bullBg else colors.bearBg
     val dirFg = if (trade.dir == "BUY") colors.bull else colors.bearSoft
-    val stBg = when (trade.status) {
-        "WIN" -> colors.bullBg
-        "LOSS" -> colors.bearBg
-        else -> colors.warnBg
-    }
-    val stFg = when (trade.status) {
-        "WIN" -> colors.bull
-        "LOSS" -> colors.bearSoft
-        else -> colors.warn
-    }
+    val stBg = when (trade.status) { "WIN" -> colors.bullBg; "LOSS" -> colors.bearBg; else -> colors.warnBg }
+    val stFg = when (trade.status) { "WIN" -> colors.bull; "LOSS" -> colors.bearSoft; else -> colors.warn }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .zIndex(if (isDragging) 10f else 0f)
+            .graphicsLayer {
+                translationY = offsetY
+                scaleX = if (isDragging) 1.02f else 1f
+                scaleY = if (isDragging) 1.02f else 1f
+                shadowElevation = if (isDragging) 14f else 0f
+            }
             .clip(RoundedCornerShape(10.dp))
             .background(if (selected) colors.info.copy(alpha = 0.08f) else colors.surf)
-            .border(1.dp, if (selected) colors.info else colors.line, RoundedCornerShape(10.dp))
+            .border(
+                width = if (isDragging) 1.5.dp else 1.dp,
+                color = if (isDragging) colors.gold else if (selected) colors.info else colors.line,
+                shape = RoundedCornerShape(10.dp)
+            )
             .clickable(onClick = onClick)
-            .padding(vertical = 6.dp, horizontal = 4.dp)
+            .padding(vertical = 8.dp, horizontal = 4.dp)
             .testTag("journal_trade_card_${trade.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Checkbox(
             checked = selected,
             onCheckedChange = { onToggleSelect() },
-            colors = CheckboxDefaults.colors(
-                checkedColor = colors.gold,
-                checkmarkColor = colors.onGold,
-                uncheckedColor = colors.line2
-            )
+            colors = CheckboxDefaults.colors(checkedColor = colors.gold, checkmarkColor = colors.onGold, uncheckedColor = colors.line2)
         )
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = trade.symbol,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.paper,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "${trade.tf} · ${trade.setup}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.gold
-                    )
+                    Text(trade.symbol, style = MaterialTheme.typography.labelMedium, color = colors.paper, fontWeight = FontWeight.Bold)
+                    Text("${trade.tf} · ${trade.setup}", style = MaterialTheme.typography.labelSmall, color = colors.gold)
                     SmallPill(trade.dir, dirBg, dirFg)
                     SmallPill(trade.status, stBg, stFg)
                 }
                 Text(
-                    text = "${if (trade.rResult > 0) "+" else ""}${FormatUtils.num(trade.rResult)}R",
+                    "${if (trade.rResult > 0) "+" else ""}${FormatUtils.num(trade.rResult)}R",
                     style = MaterialTheme.typography.labelMedium,
                     color = rColor,
                     fontWeight = FontWeight.Bold
                 )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "${FormatUtils.tsStr(trade.timeMs)}  E ${FormatUtils.num(trade.entry)}  SL ${FormatUtils.num(trade.sl)}",
+                    "${FormatUtils.tsStr(trade.timeMs)}  E ${FormatUtils.num(trade.entry)}  SL ${FormatUtils.num(trade.sl)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.muted,
                     maxLines = 1,
@@ -573,50 +482,50 @@ private fun JournalTradeCard(
                 }
             }
             if (trade.notes.isNotBlank()) {
-                Text(
-                    text = trade.notes,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.muted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Text(trade.notes, style = MaterialTheme.typography.bodySmall, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        Column {
-            IconButton(onClick = onMoveUp, enabled = canMoveUp) {
-                Icon(
-                    Icons.Default.ArrowUpward,
-                    contentDescription = "Geser ke atas",
-                    tint = if (canMoveUp) colors.muted else colors.line,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-            IconButton(onClick = onMoveDown, enabled = canMoveDown) {
-                Icon(
-                    Icons.Default.ArrowDownward,
-                    contentDescription = "Geser ke bawah",
-                    tint = if (canMoveDown) colors.muted else colors.line,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
+        // Drag-and-drop grip handle (48dp touch target)
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .pointerInput(trade.id) {
+                    detectVerticalDragGestures(
+                        onDragStart = { onDragStart() },
+                        onDragEnd = { onDragEnd() },
+                        onDragCancel = { onDragEnd() },
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+                            onDragDelta(dragAmount)
+                        }
+                    )
+                }
+                .pointerInput(trade.id) {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { onDragStart() },
+                        onDragEnd = { onDragEnd() },
+                        onDragCancel = { onDragEnd() },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            onDragDelta(dragAmount.y)
+                        }
+                    )
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.DragIndicator,
+                contentDescription = "Seret untuk ubah urutan",
+                tint = if (isDragging) colors.gold else colors.subtle,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }
 
 @Composable
 private fun SmallPill(text: String, bg: Color, fg: Color) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(bg)
-            .padding(horizontal = 6.dp, vertical = 2.dp)
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            color = fg,
-            fontWeight = FontWeight.Bold,
-            fontSize = 9.sp
-        )
+    Box(modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(bg).padding(horizontal = 6.dp, vertical = 2.dp)) {
+        Text(text, style = MaterialTheme.typography.labelSmall, color = fg, fontWeight = FontWeight.Bold, fontSize = 9.sp)
     }
 }

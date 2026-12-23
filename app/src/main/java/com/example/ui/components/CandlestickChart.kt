@@ -29,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -91,13 +92,13 @@ fun CandlestickChartCard(
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color(0xFF07090C).toArgb()
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            textSize = with(density) { 7.8.sp.toPx() }
+            textSize = with(density) { 7.6.sp.toPx() }
         }
     }
     val lvlPaint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            textSize = with(density) { 8.5.sp.toPx() }
+            textSize = with(density) { 8.3.sp.toPx() }
         }
     }
 
@@ -107,9 +108,7 @@ fun CandlestickChartCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(
-                Brush.verticalGradient(listOf(colors.surf, colors.bg2))
-            )
+            .background(Brush.verticalGradient(listOf(colors.surf, colors.bg2)))
             .border(1.dp, colors.line, RoundedCornerShape(12.dp))
             .testTag("candlestick_chart_canvas")
     ) {
@@ -151,7 +150,7 @@ fun CandlestickChartCard(
 
             val w = size.width
             val h = size.height
-            val padT = 16.dp.toPx()
+            val padT = 22.dp.toPx()
             val padB = 22.dp.toPx()
             val chartW = w - priceAxisWidthPx
             val count = endIdx - startIdx
@@ -167,25 +166,16 @@ fun CandlestickChartCard(
             mn -= rangePad
             mx += rangePad
 
-            fun yOf(v: Double): Float {
-                return (padT + (mx - v) / (mx - mn) * (h - padT - padB)).toFloat()
-            }
+            fun yOf(v: Double): Float =
+                (padT + (mx - v) / (mx - mn) * (h - padT - padB)).toFloat()
 
-            fun xOf(i: Int): Float {
-                return (i - startIdx) * cw + cw * 0.5f
-            }
+            fun xOf(i: Int): Float = (i - startIdx) * cw + cw * 0.5f
 
             // Grid lines + price axis
-            val gridSteps = 4
-            for (g in 0..gridSteps) {
-                val v = mn + (mx - mn) * g / gridSteps
+            for (g in 0..4) {
+                val v = mn + (mx - mn) * g / 4
                 val y = yOf(v)
-                drawLine(
-                    color = colors.line.copy(alpha = 0.65f),
-                    start = Offset(0f, y),
-                    end = Offset(chartW, y),
-                    strokeWidth = 1f
-                )
+                drawLine(colors.line.copy(alpha = 0.65f), Offset(0f, y), Offset(chartW, y), 1f)
                 drawContext.canvas.nativeCanvas.drawText(
                     FormatUtils.num(v),
                     chartW + 6.dp.toPx(),
@@ -194,7 +184,7 @@ fun CandlestickChartCard(
                 )
             }
 
-            // Time axis labels (4 markers)
+            // Time axis labels
             val timeStep = max(1, count / 4)
             var ti = startIdx
             while (ti < endIdx) {
@@ -216,12 +206,10 @@ fun CandlestickChartCard(
             for (i in startIdx until endIdx) {
                 val u = core.bbU[i]
                 if (!u.isFinite()) continue
-                val x = xOf(i)
-                val y = yOf(u)
                 if (!startedFill) {
-                    bbFill.moveTo(x, y)
+                    bbFill.moveTo(xOf(i), yOf(u))
                     startedFill = true
-                } else bbFill.lineTo(x, y)
+                } else bbFill.lineTo(xOf(i), yOf(u))
             }
             for (i in (endIdx - 1) downTo startIdx) {
                 val lo = core.bbL[i]
@@ -233,7 +221,7 @@ fun CandlestickChartCard(
                 drawPath(bbFill, colors.royal.copy(alpha = 0.06f))
             }
 
-            // Indicators: BB, LWMA5/10 High/Low, EMA50
+            // Indicator overlays
             drawIndicatorLine(core.bbU, startIdx, endIdx, ::xOf, ::yOf, colors.royal, 1.3.dp.toPx())
             drawIndicatorLine(core.bbM, startIdx, endIdx, ::xOf, ::yOf, colors.royal.copy(alpha = 0.55f), 1.0.dp.toPx())
             drawIndicatorLine(core.bbL, startIdx, endIdx, ::xOf, ::yOf, colors.royal, 1.3.dp.toPx())
@@ -249,28 +237,20 @@ fun CandlestickChartCard(
                 val isUp = core.c[i] >= core.o[i]
                 val col = if (isUp) colors.bull else colors.bear
                 val cx = xOf(i)
-                drawLine(
-                    color = col,
-                    start = Offset(cx, yOf(core.h[i])),
-                    end = Offset(cx, yOf(core.l[i])),
-                    strokeWidth = 1.dp.toPx()
-                )
+                drawLine(col, Offset(cx, yOf(core.h[i])), Offset(cx, yOf(core.l[i])), 1.dp.toPx())
                 val yTop = yOf(max(core.o[i], core.c[i]))
                 val yBot = yOf(min(core.o[i], core.c[i]))
-                drawRect(
-                    color = col,
-                    topLeft = Offset(cx - bodyW / 2f, yTop),
-                    size = Size(bodyW, max(1.5f, yBot - yTop))
-                )
+                drawRect(col, Offset(cx - bodyW / 2f, yTop), Size(bodyW, max(1.5f, yBot - yTop)))
             }
 
-            // OCS Setup zones + Recent Trade SL/TP levels
+            // OCS Setup boxes, Fib levels (0 / 38.2 / 50 / 61.8 / 100), Entry / SL / TP & touch markers
             if (config.showFibo) {
                 val dashEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f), 0f)
+                val fibDash = PathEffect.dashPathEffect(floatArrayOf(4f, 4f), 0f)
                 for (st in snapshot.setups) {
                     if (st.bar < startIdx - 20 || st.bar >= endIdx) continue
-                    val baseCol = if (st.dir == 1) colors.bull else colors.bear
-                    val alphaStroke = if (st.used || st.dead) 0.28f else 0.7f
+                    val baseCol = if (st.voided) colors.muted else if (st.dir == 1) colors.bull else colors.bear
+                    val alphaStroke = if (st.used || st.dead) 0.28f else 0.72f
                     val x1 = xOf(st.bar) - cw / 2f
                     val x2 = xOf(min(endIdx - 1, st.bar + 15)) + cw / 2f
                     val yHi = yOf(st.hi)
@@ -288,38 +268,60 @@ fun CandlestickChartCard(
                     )
                 }
 
+                // Draw Fib levels for the latest visible trade
+                val fibTrade = snapshot.trades.lastOrNull { it.entryBar >= startIdx - 40 && it.entryBar < endIdx }
+                fibTrade?.let { tr ->
+                    val fx1 = max(0f, xOf(tr.entryBar))
+                    val fx2 = chartW
+                    val fLevels = listOf(
+                        "0%" to tr.fib.fib0,
+                        "38.2%" to tr.fib.fib382,
+                        "50%" to tr.fib.fib50,
+                        "61.8%" to tr.fib.fib618,
+                        "100%" to tr.fib.fib100
+                    )
+                    for ((lbl, price) in fLevels) {
+                        val fy = yOf(price)
+                        if (fy < padT || fy > h - padB) continue
+                        drawLine(
+                            color = colors.gold.copy(alpha = 0.35f),
+                            start = Offset(fx1, fy),
+                            end = Offset(fx2, fy),
+                            strokeWidth = 0.9.dp.toPx(),
+                            pathEffect = fibDash
+                        )
+                        lvlPaint.color = colors.gold.copy(alpha = 0.72f).toArgb()
+                        drawContext.canvas.nativeCanvas.drawText("F$lbl", fx1 + 3.dp.toPx(), fy - 2.dp.toPx(), lvlPaint)
+                    }
+                }
+
                 for (tr in snapshot.trades.takeLast(3)) {
                     val i0 = tr.entryBar
                     if (i0 < startIdx - 40 || i0 >= endIdx) continue
                     val x1 = max(0f, xOf(i0))
                     val x2 = chartW
+                    val isRejected = !tr.ok
 
                     fun drawLvl(price: Double, col: Color, txt: String) {
                         val y = yOf(price)
                         if (y < padT || y > h - padB) return
-                        drawLine(
-                            color = col.copy(alpha = 0.85f),
-                            start = Offset(x1, y),
-                            end = Offset(x2, y),
-                            strokeWidth = 1.dp.toPx()
-                        )
+                        drawLine(col.copy(alpha = 0.85f), Offset(x1, y), Offset(x2, y), 1.dp.toPx())
                         lvlPaint.color = col.toArgb()
                         val tw = lvlPaint.measureText(txt)
-                        drawContext.canvas.nativeCanvas.drawText(
-                            txt,
-                            max(4f, x2 - tw - 4.dp.toPx()),
-                            y - 3.dp.toPx(),
-                            lvlPaint
-                        )
+                        drawContext.canvas.nativeCanvas.drawText(txt, max(4f, x2 - tw - 4.dp.toPx()), y - 3.dp.toPx(), lvlPaint)
                     }
 
-                    drawLvl(tr.entry, colors.paper, "ENTRY ${FormatUtils.num(tr.entry)}")
-                    drawLvl(tr.sl, colors.bear, "SL ${FormatUtils.num(tr.sl)}")
-                    drawLvl(tr.tp1, colors.bull, "TP1 ${FormatUtils.num(tr.tp1)}")
-                    drawLvl(tr.tp2, colors.bull.copy(alpha = 0.8f), "TP2 ${FormatUtils.num(tr.tp2)}")
-                    drawLvl(tr.tp3, colors.bull.copy(alpha = 0.7f), "TP3 ${FormatUtils.num(tr.tp3)}")
+                    val entryLabel = if (isRejected) "OCS/RR<MIN ${FormatUtils.num(tr.entry)}" else "OCS/ENTRY ${FormatUtils.num(tr.entry)}"
+                    val entryColor = if (isRejected) colors.muted else colors.paper
+                    drawLvl(tr.entry, entryColor, entryLabel)
+                    drawLvl(tr.sl, if (isRejected) colors.muted.copy(alpha = 0.7f) else colors.bear, "OCS/SL ${FormatUtils.num(tr.sl)}")
+                    drawLvl(tr.tp1, if (isRejected) colors.muted.copy(alpha = 0.6f) else colors.bull, "OCS/TP1 ${FormatUtils.num(tr.tp1)}")
+                    drawLvl(tr.tp2, if (isRejected) colors.muted.copy(alpha = 0.5f) else colors.bull.copy(alpha = 0.8f), "TP2 ${FormatUtils.num(tr.tp2)}")
+                    drawLvl(tr.tp3, if (isRejected) colors.muted.copy(alpha = 0.5f) else colors.bull.copy(alpha = 0.7f), "TP3 ${FormatUtils.num(tr.tp3)}")
 
+                    // Touch markers placed strictly at hit.barIndex (after entry bar)
                     for (hit in tr.hits) {
+                        if (hit.barIndex !in startIdx until endIdx) continue
                         val hp = when (hit.name) {
                             "SL" -> tr.sl
                             "TP1" -> tr.tp1
@@ -327,18 +329,24 @@ fun CandlestickChartCard(
                             else -> tr.tp3
                         }
                         val hy = yOf(hp)
+                        val hx = xOf(hit.barIndex)
                         if (hy in padT..(h - padB)) {
                             drawCircle(
                                 color = if (hit.name == "SL") colors.bear else colors.bull,
-                                radius = 3.5.dp.toPx(),
-                                center = Offset(x1 + 8.dp.toPx(), hy)
+                                radius = 4.dp.toPx(),
+                                center = Offset(hx, hy)
+                            )
+                            drawCircle(
+                                color = colors.bg,
+                                radius = 1.6.dp.toPx(),
+                                center = Offset(hx, hy)
                             )
                         }
                     }
                 }
             }
 
-            // Signal Badges (SW/EXT, SW/CSM, SW/CSAK, SW/RE, SW/MHV, ×)
+            // Signal Badges (SW/* and void ×)
             if (config.showSignals) {
                 val badgePadX = 3.dp.toPx()
                 val badgeH = 10.5.dp.toPx()
@@ -369,14 +377,10 @@ fun CandlestickChartCard(
                                 color = bgCol.copy(alpha = 0.92f),
                                 topLeft = Offset(cx - tw / 2f, yBase - badgeH + 2.dp.toPx()),
                                 size = Size(tw, badgeH),
-                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(3.dp.toPx())
+                                cornerRadius = CornerRadius(3.dp.toPx())
                             )
-                            drawContext.canvas.nativeCanvas.drawText(
-                                label,
-                                cx - tw / 2f + badgePadX,
-                                yBase,
-                                tagPaint
-                            )
+                            tagPaint.color = colors.bg.toArgb()
+                            drawContext.canvas.nativeCanvas.drawText(label, cx - tw / 2f + badgePadX, yBase, tagPaint)
                         }
                     }
                 }
@@ -391,34 +395,18 @@ fun CandlestickChartCard(
                 drawLine(colors.gold.copy(alpha = 0.65f), Offset(0f, cy), Offset(chartW, cy), 1.dp.toPx(), pathEffect = dash)
             }
 
-            // Live price marker line on right axis
+            // Live price marker
             val lastPx = core.c[endIdx - 1]
             val lastY = yOf(lastPx).coerceIn(padT, h - padB)
-            val isBullLast = core.c[endIdx - 1] >= core.o[endIdx - 1]
-            val lastCol = if (isBullLast) colors.bull else colors.bear
-            drawLine(
-                color = lastCol.copy(alpha = 0.45f),
-                start = Offset(0f, lastY),
-                end = Offset(chartW, lastY),
-                strokeWidth = 1.dp.toPx(),
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 4f), 0f)
-            )
-            drawRoundRect(
-                color = lastCol,
-                topLeft = Offset(chartW + 2.dp.toPx(), lastY - 8.dp.toPx()),
-                size = Size(priceAxisWidthPx - 4.dp.toPx(), 16.dp.toPx()),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(3.dp.toPx())
-            )
+            val lastCol = if (core.c[endIdx - 1] >= core.o[endIdx - 1]) colors.bull else colors.bear
+            drawLine(lastCol.copy(alpha = 0.45f), Offset(0f, lastY), Offset(chartW, lastY), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 4f), 0f))
+            drawRoundRect(lastCol, Offset(chartW + 2.dp.toPx(), lastY - 8.dp.toPx()), Size(priceAxisWidthPx - 4.dp.toPx(), 16.dp.toPx()), CornerRadius(3.dp.toPx()))
             tagPaint.color = colors.bg.toArgb()
-            drawContext.canvas.nativeCanvas.drawText(
-                FormatUtils.num(lastPx),
-                chartW + 5.dp.toPx(),
-                lastY + 3.dp.toPx(),
-                tagPaint
-            )
+            drawContext.canvas.nativeCanvas.drawText(FormatUtils.num(lastPx), chartW + 5.dp.toPx(), lastY + 3.dp.toPx(), tagPaint)
         }
 
         // Top HUD chips
+        val pairing = snapshot.ocsPanel.pairing
         Row(
             modifier = Modifier
                 .align(Alignment.TopStart)
@@ -427,10 +415,11 @@ fun CandlestickChartCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             HudChip("${snapshot.symbol.code} ${snapshot.chartTf.label} · ${snapshot.totalChartBars}b")
-            HudChip("${snapshot.mainTf.label} → ${snapshot.chartTf.label}${if (config.autoPair) " [auto]" else ""}")
+            HudChip("${pairing.mainTf.label}→${pairing.execTf.label}${if (pairing.autoPair) " [auto]" else if (pairing.aligned) " OK" else "!"}")
+            HudChip(config.entryMode.shortLabel)
         }
 
-        // Crosshair tooltip card
+        // Crosshair tooltip
         crossPos?.let { pt ->
             if (totalBars > 0 && endIdx > startIdx) {
                 val barIdx = remember(pt, startIdx, endIdx, canvasWidthPx, priceAxisWidthPx) {
@@ -456,16 +445,11 @@ private fun HudChip(text: String) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(6.dp))
-            .background(colors.bg.copy(alpha = 0.80f))
+            .background(colors.bg.copy(alpha = 0.82f))
             .border(1.dp, colors.line, RoundedCornerShape(6.dp))
             .padding(horizontal = 7.dp, vertical = 3.dp)
     ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            color = colors.muted,
-            fontSize = 9.5.sp
-        )
+        Text(text = text, style = MaterialTheme.typography.labelSmall, color = colors.muted, fontSize = 9.5.sp)
     }
 }
 
@@ -479,32 +463,11 @@ private fun CrosshairTooltip(core: CoreSignals, idx: Int, modifier: Modifier = M
             .border(1.dp, colors.gold, RoundedCornerShape(8.dp))
             .padding(horizontal = 8.dp, vertical = 6.dp)
     ) {
-        Text(
-            text = FormatUtils.tsStr(core.t[idx]),
-            style = MaterialTheme.typography.labelSmall,
-            color = colors.gold,
-            fontWeight = FontWeight.Bold
-        )
-        Text(
-            text = "O ${FormatUtils.num(core.o[idx])}  H ${FormatUtils.num(core.h[idx])}",
-            style = MaterialTheme.typography.labelSmall,
-            color = colors.paper
-        )
-        Text(
-            text = "L ${FormatUtils.num(core.l[idx])}  C ${FormatUtils.num(core.c[idx])}",
-            style = MaterialTheme.typography.labelSmall,
-            color = colors.paper
-        )
-        Text(
-            text = "BB ${FormatUtils.num(core.bbU[idx])}/${FormatUtils.num(core.bbL[idx])}",
-            style = MaterialTheme.typography.labelSmall,
-            color = colors.royal
-        )
-        Text(
-            text = "EMA50 ${FormatUtils.num(core.e50[idx])} · CHOP ${FormatUtils.num(core.chop[idx], 1)}",
-            style = MaterialTheme.typography.labelSmall,
-            color = colors.info
-        )
+        Text(FormatUtils.tsStr(core.t[idx]), style = MaterialTheme.typography.labelSmall, color = colors.gold, fontWeight = FontWeight.Bold)
+        Text("O ${FormatUtils.num(core.o[idx])}  H ${FormatUtils.num(core.h[idx])}", style = MaterialTheme.typography.labelSmall, color = colors.paper)
+        Text("L ${FormatUtils.num(core.l[idx])}  C ${FormatUtils.num(core.c[idx])}", style = MaterialTheme.typography.labelSmall, color = colors.paper)
+        Text("BB ${FormatUtils.num(core.bbU[idx])}/${FormatUtils.num(core.bbL[idx])}", style = MaterialTheme.typography.labelSmall, color = colors.royal)
+        Text("EMA50 ${FormatUtils.num(core.e50[idx])} · CHOP ${FormatUtils.num(core.chop[idx], 1)}", style = MaterialTheme.typography.labelSmall, color = colors.info)
     }
 }
 
@@ -522,24 +485,15 @@ fun ChartLegendStrip(modifier: Modifier = Modifier) {
         LegendDot("MA5L", colors.magenta)
         LegendDot("MA10L", colors.paper)
         LegendDot("EMA50", colors.info)
+        LegendDot("Fib", colors.gold)
     }
 }
 
 @Composable
 private fun LegendDot(label: String, color: Color) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Box(
-            modifier = Modifier
-                .size(6.dp)
-                .clip(CircleShape)
-                .background(color)
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = BbmaTheme.colors.muted,
-            fontSize = 9.5.sp
-        )
+        Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(color))
+        Text(text = label, style = MaterialTheme.typography.labelSmall, color = BbmaTheme.colors.muted, fontSize = 9.5.sp)
     }
 }
 
@@ -557,16 +511,10 @@ private fun DrawScope.drawIndicatorLine(
     for (i in start until end) {
         val v = arr[i]
         if (!v.isFinite()) continue
-        val x = xOf(i)
-        val y = yOf(v)
         if (!started) {
-            path.moveTo(x, y)
+            path.moveTo(xOf(i), yOf(v))
             started = true
-        } else {
-            path.lineTo(x, y)
-        }
+        } else path.lineTo(xOf(i), yOf(v))
     }
-    if (started) {
-        drawPath(path, color = color, style = Stroke(width = strokeWidth))
-    }
+    if (started) drawPath(path, color = color, style = Stroke(width = strokeWidth))
 }

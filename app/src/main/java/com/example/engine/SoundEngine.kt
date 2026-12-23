@@ -25,7 +25,7 @@ class SoundEngine {
                 EngineEventType.TP -> tg.startTone(ToneGenerator.TONE_PROP_ACK, 160)
                 EngineEventType.SL -> tg.startTone(ToneGenerator.TONE_PROP_NACK, 220)
                 EngineEventType.SETUP -> tg.startTone(ToneGenerator.TONE_SUP_PIP, 55)
-                EngineEventType.BREAK, EngineEventType.REJECTED -> Unit
+                EngineEventType.BREAK, EngineEventType.REJECTED, EngineEventType.VOID -> Unit
             }
         }
     }
