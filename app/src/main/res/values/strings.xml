@@ -1,0 +1,30 @@
+<resources>
+    <string name="app_name">BBMA Cockpit</string>
+    <string name="brand_bbma">BBMA</string>
+    <string name="brand_cockpit">COCKPIT</string>
+    <string name="brand_subtitle">Oma Ally + One Candle Scalp · MTF Engine</string>
+    <string name="tab_chart">Chart</string>
+    <string name="tab_mtf">MTF</string>
+    <string name="tab_journal">Journal</string>
+    <string name="tab_analytics">Analytics</string>
+    <string name="action_play">Play</string>
+    <string name="action_pause">Pause</string>
+    <string name="action_step">Step</string>
+    <string name="action_reset">Reset</string>
+    <string name="action_randomize">Randomize</string>
+    <string name="action_export_csv">Export CSV</string>
+    <string name="action_sound_on">Sound ON</string>
+    <string name="action_sound_off">Muted</string>
+    <string name="action_engine_controls">Engine Controls</string>
+    <string name="action_add_trade">+ Trade</string>
+    <string name="action_save">Simpan</string>
+    <string name="action_delete">Hapus</string>
+    <string name="action_undo">Undo</string>
+    <string name="action_close">Tutup</string>
+    <string name="cd_sound_toggle">Toggle suara notifikasi</string>
+    <string name="cd_export_csv">Ekspor journal ke file CSV</string>
+    <string name="cd_engine_controls">Buka kontrol engine BBMA</string>
+    <string name="cd_add_trade">Tambah trade baru ke journal</string>
+    <string name="cd_brand_logo">Ikon BBMA Cockpit</string>
+    <string name="disclaimer_footer">Alat analisis &amp; pencatatan simulasi, bukan penasihat keuangan. Backtest ≥20 trade sebelum live · risiko 1–2% per trade · SL wajib. Hasil masa lalu tidak menjamin hasil masa depan.</string>
+</resources>
